@@ -81,22 +81,22 @@ class OutageAlarmModule : Module() {
     }
 
     Function("openExactAlarmSettings") {
-      val context = appContext.reactContext ?: return@Function
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      val context = appContext.reactContext
+      if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         try {
           val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
           }
           context.startActivity(intent)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
           try {
             val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
               data = Uri.parse("package:${context.packageName}")
               addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(fallback)
-          } catch (_: Exception) {
+          } catch (fallbackError: Exception) {
             // No activity available to handle settings intent
           }
         }
