@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme, Typography, Spacing, PAGE_GUTTER } from '../theme';
 import { useApp } from '../context/AppContext';
 import { TabSwipeRegion } from '../components/TabSwipeRegion';
@@ -131,6 +132,7 @@ function Accordion({
 export function AnalyticsScreen() {
   const { settings, telemetry } = useApp();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [isGenerating, setIsGenerating] = useState(false);
 
   // Collapsible accordion states
@@ -198,7 +200,13 @@ export function AnalyticsScreen() {
       <ScreenHeader title="Analytics" subtitle="Energy generation & usage insights" />
 
       <TabSwipeRegion>
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <ScrollView
+          contentContainerStyle={[
+            styles.scroll,
+            { paddingLeft: PAGE_GUTTER + insets.left, paddingRight: PAGE_GUTTER + insets.right },
+          ]}
+          showsVerticalScrollIndicator={false}
+        >
           {/* Savings hero — KSEB slab counterfactual */}
           {savings ? (
             <Card style={styles.savingsCard}>

@@ -94,6 +94,7 @@ export function SettingsScreen() {
   // Permissions State
   const [hasNotificationPermission, setHasNotificationPermission] = useState<boolean | null | 'unavailable'>(null);
   const [isBatteryOptimizationBypassed, setIsBatteryOptimizationBypassed] = useState<boolean | null | 'unavailable'>(null);
+  const [canScheduleExactAlarms, setCanScheduleExactAlarms] = useState<boolean | null | 'unavailable'>(null);
 
   // Developer overrides state
   const [devOverridesStatus, setDevOverridesStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
@@ -324,6 +325,12 @@ export function SettingsScreen() {
       () => setIsBatteryOptimizationBypassed(null),
       () => setIsBatteryOptimizationBypassed('unavailable'),
     );
+    const checkExactAlarms = createCheck(
+      () => Platform.OS === 'android' ? OutageAlarm.canScheduleExactAlarms() : true,
+      setCanScheduleExactAlarms,
+      () => setCanScheduleExactAlarms(null),
+      () => setCanScheduleExactAlarms('unavailable'),
+    );
     const checkLocation = createCheck(
       getLocationPermissions,
       (permissions) => setLocationPermissions(permissions),
@@ -361,6 +368,7 @@ export function SettingsScreen() {
     const refreshStatus = () => {
       void checkNotifications();
       void checkBattery();
+      void checkExactAlarms();
       void checkLocation();
       void checkGeofence();
       void checkZone();
@@ -775,6 +783,28 @@ export function SettingsScreen() {
                       ]
                     );
                   }}
+                />
+              )}
+            </SettingRow>
+            <RowDivider />
+            <SettingRow
+              title="Exact Alarm Audio Access"
+              subtitle={
+                canScheduleExactAlarms === true
+                  ? 'Allowed for background outage sirens'
+                  : 'Required on Android 12–17 so background outage sirens are never muted'
+              }
+            >
+              {canScheduleExactAlarms === null || canScheduleExactAlarms === 'unavailable' ? (
+                <Badge label={canScheduleExactAlarms === null ? 'Checking' : 'Unavailable'} />
+              ) : canScheduleExactAlarms === true ? (
+                <Badge label="Allowed" tone="success" />
+              ) : (
+                <Button
+                  label="Configure"
+                  size="sm"
+                  variant="secondary"
+                  onPress={() => OutageAlarm.openExactAlarmSettings()}
                 />
               )}
             </SettingRow>

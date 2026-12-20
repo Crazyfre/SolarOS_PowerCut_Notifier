@@ -1,8 +1,12 @@
 package com.solarguard.alarm
 
-import android.os.PowerManager
+import android.app.AlarmManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
@@ -19,6 +23,9 @@ class TriggerOptions : Record {
   val duration: Int = 10
 
   @Field
+  val noPopup: Boolean = false
+
+  @Field
   val triggerTime: Long = 0L
 }
 
@@ -32,7 +39,14 @@ class OutageAlarmModule : Module() {
       val bridgeLatency = now - options.triggerTime
       android.util.Log.d("SolarGuardAlarm", "[NativeModule] triggerAlarm called on thread: $threadName. Time since JS trigger: ${bridgeLatency}ms")
       appContext.reactContext?.let { context ->
-        OutageAlarmService.start(context, options.reason, options.sound, options.duration, options.triggerTime)
+        OutageAlarmService.start(
+          context,
+          options.reason,
+          options.sound,
+          options.duration,
+          options.triggerTime,
+          options.noPopup
+        )
       }
     }
 
@@ -53,6 +67,39 @@ class OutageAlarmModule : Module() {
         powerManager.isIgnoringBatteryOptimizations(context.packageName)
       } else {
         true
+      }
+    }
+
+    Function("canScheduleExactAlarms") {
+      val context = appContext.reactContext ?: return@Function false
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.canScheduleExactAlarms()
+      } else {
+        true
+      }
+    }
+
+    Function("openExactAlarmSettings") {
+      val context = appContext.reactContext ?: return@Function
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        try {
+          val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          }
+          context.startActivity(intent)
+        } catch (_: Exception) {
+          try {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+              data = Uri.parse("package:${context.packageName}")
+              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(fallback)
+          } catch (_: Exception) {
+            // No activity available to handle settings intent
+          }
+        }
       }
     }
 

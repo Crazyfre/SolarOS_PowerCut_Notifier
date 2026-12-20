@@ -235,34 +235,128 @@ test('notification failure cannot prevent outage history and subsequent battery 
   assert.equal(env.sent[0].name, 'sendBatteryLowNotification');
 });
 
-function notificationEnvironment() {
+test('failed grid transition alerts retry on subsequent polls and clear once delivered', async () => {
+  const env = detectorEnvironment();
+  let failPowerCut = true;
+  let powerCutAttempts = 0;
+  env.notifications.sendPowerCutNotification = async (...args) => {
+    powerCutAttempts++;
+    if (failPowerCut) throw new Error('Transient notification error');
+    env.sent.push({ name: 'sendPowerCutNotification', args });
+  };
+
+  await env.detector.detectAndAlert(telemetry(), env.settings);
+  await env.detector.detectAndAlert(telemetry({ gridRelayStatus: 'off' }), env.settings);
+  assert.equal(powerCutAttempts, 1);
+  assert.equal(env.sent.length, 0);
+
+  // Next poll retries the persisted pending grid alert and clears it on success.
+  failPowerCut = false;
+  await env.detector.detectAndAlert(telemetry({ gridRelayStatus: 'off', batterySoc: 78 }), env.settings);
+  assert.equal(powerCutAttempts, 2);
+  assert.equal(env.sent.filter((s) => s.name === 'sendPowerCutNotification').length, 1);
+
+  // Subsequent identical poll must not duplicate the delivered alert.
+  await env.detector.detectAndAlert(telemetry({ gridRelayStatus: 'off', batterySoc: 77 }), env.settings);
+  assert.equal(powerCutAttempts, 2);
+});
+
+test('pending power-cut alert is superseded if grid restores before retry', async () => {
+  const env = detectorEnvironment();
+  let failPowerCut = true;
+  env.notifications.sendPowerCutNotification = async (...args) => {
+    if (failPowerCut) throw new Error('Transient error');
+    env.sent.push({ name: 'sendPowerCutNotification', args });
+  };
+
+  await env.detector.detectAndAlert(telemetry(), env.settings);
+  await env.detector.detectAndAlert(telemetry({ gridRelayStatus: 'off' }), env.settings);
+  failPowerCut = false;
+  await env.detector.detectAndAlert(telemetry({ gridRelayStatus: 'on' }), env.settings);
+
+  assert.deepEqual(env.sent.map((s) => s.name), ['sendGridRestoredNotification']);
+});
+
+test('parseTelemetryTimestamp normalizes epoch seconds, epoch ms, and ISO strings', () => {
+  const { parseTelemetryTimestamp } = apiEnvironment().load('src/api/solar.ts');
+  const isoMs = Date.parse('2026-11-06T12:00:00Z');
+  assert.equal(parseTelemetryTimestamp('2026-11-06T12:00:00Z'), isoMs);
+  assert.equal(parseTelemetryTimestamp(Math.floor(isoMs / 1000)), isoMs);
+  assert.equal(parseTelemetryTimestamp(String(isoMs)), isoMs);
+  assert.equal(parseTelemetryTimestamp('not-a-date'), null);
+  assert.equal(parseTelemetryTimestamp(1000), null);
+  assert.equal(parseTelemetryTimestamp(null), null);
+});
+
+function notificationEnvironment(overrides = {}) {
   const scheduled = [], alarms = [], channels = [];
+  let stopCalls = 0;
   const env = environment({
     'expo-constants': { __esModule: true, default: { executionEnvironment: 'standalone' }, ExecutionEnvironment: { StoreClient: 'storeClient' } },
     'expo-notifications': {
       setNotificationHandler: () => {}, AndroidImportance: { HIGH: 4, DEFAULT: 3, MAX: 5 },
       setNotificationChannelAsync: async (id, channel) => { channels.push({ id, channel }); },
-      scheduleNotificationAsync: async (request) => { scheduled.push(request); return 'id'; },
+      scheduleNotificationAsync: overrides.scheduleNotificationAsync ?? (async (request) => { scheduled.push(request); return 'id'; }),
     },
     [path.join(root, 'src/theme')]: { serviceColors: {} },
-    [path.join(root, 'modules/outage-alarm')]: { triggerAlarm: (options) => alarms.push(options), stopAlarm: () => {} },
+    [path.join(root, 'modules/outage-alarm')]: {
+      triggerAlarm: overrides.triggerAlarm ?? ((options) => alarms.push(options)),
+      stopAlarm: () => { stopCalls++; },
+    },
   });
-  return { ...env, scheduled, alarms, channels, notifications: env.load('src/services/notifications.ts'),
+  return { ...env, scheduled, alarms, channels, stopCalls: () => stopCalls,
+    notifications: env.load('src/services/notifications.ts'),
     settings: env.load('src/storage/settingsStore.ts').DEFAULT_SETTINGS };
 }
 
-test('Android alerts select their channel in the immediate trigger', async () => {
+test('Android alerts consolidate audio to native siren and respect noPopup', async () => {
   const env = notificationEnvironment();
   await env.notifications.sendPowerCutNotification(telemetry(), env.settings);
-  assert.equal(env.scheduled[0].trigger.channelId, 'sg_alarm_v2_alarm');
+  assert.equal(env.scheduled[0].trigger.channelId, 'sg_alarm_visual');
   assert.equal(env.scheduled[0].content.channelId, undefined);
+  assert.equal(env.scheduled[0].content.sound, false);
   assert.equal(env.alarms.length, 1);
+  assert.equal(env.alarms[0].noPopup, false);
+
+  await env.notifications.sendPowerCutNotification(telemetry(), { ...env.settings, onlyAlarmNoPopup: true });
+  assert.equal(env.scheduled[1].trigger.channelId, 'sg_alarm_visual_no_popup');
+  assert.equal(env.alarms[1].noPopup, true);
 });
 
-test('remote restore suppresses the native restoration chime', async () => {
+test('Android alerts fall back to audible channel when native siren is unavailable', async () => {
+  const env = notificationEnvironment({ triggerAlarm: () => { throw new Error('Native unavailable'); } });
+  await env.notifications.sendPowerCutNotification(telemetry(), env.settings);
+  assert.equal(env.scheduled[0].trigger.channelId, 'sg_alarm_v2_alarm');
+  assert.equal(env.scheduled[0].content.sound, true);
+});
+
+test('notification scheduling failure does not prevent native siren from firing', async () => {
+  const env = notificationEnvironment({
+    scheduleNotificationAsync: async () => { throw new Error('Notification permission denied'); },
+  });
+  await assert.rejects(
+    env.notifications.sendPowerCutNotification(telemetry(), env.settings),
+    /Notification permission denied/
+  );
+  assert.equal(env.alarms.length, 1);
+  assert.equal(env.alarms[0].reason, 'POWER_CUT');
+});
+
+test('local grid restore preempts siren directly without a racy prior stopAlarm call', async () => {
+  const env = notificationEnvironment();
+  await env.notifications.sendGridRestoredNotification(60_000, 70, env.settings, 10, { remote: false });
+  assert.equal(env.stopCalls(), 0);
+  assert.equal(env.alarms.length, 1);
+  assert.equal(env.alarms[0].reason, 'GRID_RESTORED');
+  assert.equal(env.alarms[0].sound, 'chime');
+  assert.equal(env.scheduled[0].trigger.channelId, 'sg_alarm_visual');
+});
+
+test('remote restore suppresses the native restoration chime and stops any running siren', async () => {
   const env = notificationEnvironment();
   await env.notifications.sendGridRestoredNotification(60_000, 70, env.settings, 10, { remote: true });
   assert.equal(env.alarms.length, 0);
+  assert.equal(env.stopCalls(), 1);
   assert.equal(env.scheduled[0].trigger.channelId, 'solarguard');
 });
 
@@ -354,6 +448,8 @@ test('optional native module lets unsupported platforms load without an import c
   const alarm = load('modules/outage-alarm/index.ts').default;
   assert.equal(alarm.isAlarmPlaying(), false);
   assert.throws(() => alarm.triggerAlarm({}), /Android development or release build/);
+  assert.throws(() => alarm.canScheduleExactAlarms(), /Android development or release build/);
+  assert.doesNotThrow(() => alarm.openExactAlarmSettings());
 });
 
 test('monitoring adapter avoids importing Notifee when its native module is absent', async () => {

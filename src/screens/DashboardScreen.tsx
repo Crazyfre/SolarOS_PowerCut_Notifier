@@ -16,6 +16,7 @@ import { StatusCard } from '../components/StatusCard';
 import { PowerFlowDiagram } from '../components/PowerFlowDiagram';
 import { TabSwipeRegion } from '../components/TabSwipeRegion';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Store } from '../storage/secureStore';
 import { isRunningInExpoGo } from '../services/notifications';
 import { GeofenceStore } from '../storage/geofenceStore';
@@ -86,8 +87,22 @@ function useVisualClock(timestamp: number | null) {
   return nowTick;
 }
 
-const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, isFetching }: {
+const STALE_SOURCE_THRESHOLD_MS = 15 * 60 * 1000;
+
+function formatRelativeAge(diffMs: number, fallbackTime: number): string {
+  const diffSecs = Math.max(0, Math.floor(diffMs / 1000));
+  const diffMins = Math.floor(diffSecs / 60);
+  if (diffSecs < 10) return 'just now';
+  if (diffSecs < 60) return `${diffSecs}s ago`;
+  if (diffMins < 60) return `${diffMins} min ago`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h ${diffMins % 60}m ago`;
+  return new Date(fallbackTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, sourceTimestampMs, isFetching }: {
   lastFetchTime: number | null;
+  sourceTimestampMs?: number | null;
   isFetching: boolean;
 }) {
   const { colors } = useTheme();
@@ -95,13 +110,12 @@ const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, isFetchin
   const nowTick = useVisualClock(lastFetchTime);
   let subtitle = 'Connecting…';
   if (lastFetchTime) {
-    const diffSecs = Math.floor((nowTick - lastFetchTime) / 1000);
-    const diffMins = Math.floor(diffSecs / 60);
-    const timeAgoStr = diffSecs < 10 ? 'just now'
-      : diffSecs < 60 ? `${diffSecs}s ago`
-        : diffMins < 60 ? `${diffMins} min ago`
-          : new Date(lastFetchTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    subtitle = `Updated ${timeAgoStr}`;
+    const fetchAge = formatRelativeAge(nowTick - lastFetchTime, lastFetchTime);
+    subtitle = `Updated ${fetchAge}`;
+    if (sourceTimestampMs && nowTick - sourceTimestampMs >= STALE_SOURCE_THRESHOLD_MS) {
+      const sourceAge = formatRelativeAge(nowTick - sourceTimestampMs, sourceTimestampMs);
+      subtitle += ` · Inverter data ${sourceAge}`;
+    }
   }
 
   return (
@@ -140,6 +154,7 @@ const OngoingElapsed = memo(function OngoingElapsed({ outageStart }: { outageSta
 export function DashboardScreen() {
   const { telemetry, isFetching, fetchError, refreshTelemetry, lastFetchTime, updateInfo, settings, logout } = useApp();
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   const [outageStart, setOutageStart] = useState<number | null>(null);
   const [diagExpanded, setDiagExpanded] = useState(false);
   const [zoneState, setZoneState] = useState<{ inside: boolean | null } | null>(null);
@@ -327,17 +342,27 @@ export function DashboardScreen() {
         ['batteryPower', `${telemetry.batteryPower ?? 0} W`],
         ['usePower', `${telemetry.usePower ?? 0} W`],
         ['pvPower', `${telemetry.pvPower ?? 0} W`],
+        ...(telemetry.sourceTimestampMs
+          ? [['inverterTimestamp', new Date(telemetry.sourceTimestampMs).toLocaleString()] as [string, string]]
+          : []),
       ]
     : [];
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <DashboardHeader lastFetchTime={lastFetchTime} isFetching={isFetching} />
+      <DashboardHeader
+        lastFetchTime={lastFetchTime}
+        sourceTimestampMs={telemetry?.sourceTimestampMs ?? null}
+        isFetching={isFetching}
+      />
 
       <TabSwipeRegion>
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingLeft: PAGE_GUTTER + insets.left, paddingRight: PAGE_GUTTER + insets.right },
+          ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
             <RefreshControl

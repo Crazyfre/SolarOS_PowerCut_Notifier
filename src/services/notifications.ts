@@ -67,6 +67,23 @@ export async function registerNotificationChannels(): Promise<void> {
       });
     }
 
+    // Visual-only alarm channels used when native OutageAlarmService owns audio
+    // so Expo's notification channel never double-plays over MediaPlayer.
+    await Notifications.setNotificationChannelAsync('sg_alarm_visual', {
+      name: 'Power Cut Alerts (Native Siren Audio)',
+      importance: Notifications.AndroidImportance.MAX,
+      vibrationPattern: [0, 500, 250, 500, 250, 500],
+      lightColor: serviceColors.danger,
+      sound: null,
+    });
+    await Notifications.setNotificationChannelAsync('sg_alarm_visual_no_popup', {
+      name: 'Power Cut Alerts (Native Siren, No Popup)',
+      importance: Notifications.AndroidImportance.DEFAULT,
+      vibrationPattern: [0, 500, 250, 500],
+      lightColor: serviceColors.danger,
+      sound: null,
+    });
+
     // 4. Power Cut Alarms (Default/legacy channel, custom alarm sound)
     await Notifications.setNotificationChannelAsync('solarguard_alarm_v2', {
       name: 'Power Cut Alarms (Default)',
@@ -212,7 +229,35 @@ function getNotificationRouting(
   };
 }
 
-// â”€â”€â”€ Notification triggers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+/**
+ * Start the native Android siren independently of Expo notification delivery.
+ * Returns true if the native alarm accepted playback (meaning it owns audio),
+ * or false if unavailable/failed so the notification channel can fall back to
+ * playing its own sound.
+ */
+function tryTriggerNativeAlarm(options: {
+  reason: string;
+  sound: string;
+  duration: number;
+  noPopup: boolean;
+}): boolean {
+  if (Platform.OS !== 'android') return false;
+  try {
+    OutageAlarm.triggerAlarm({
+      reason: options.reason,
+      sound: options.sound,
+      duration: options.duration,
+      noPopup: options.noPopup,
+      triggerTime: Date.now(),
+    });
+    return true;
+  } catch (err) {
+    console.warn('Failed to trigger native alarm:', err);
+    return false;
+  }
+}
+
+// ─── Notification triggers ────────────────────────────────────────────────────
 
 export async function sendPowerCutNotification(
   telemetry: TelemetryData,
@@ -223,30 +268,32 @@ export async function sendPowerCutNotification(
   const load = telemetry.usePower ?? Math.abs(telemetry.batteryPower ?? 0);
   const routing = getNotificationRouting(true, settings, context);
 
-  const id = await scheduleNotification({
+  // Trigger the native siren before scheduling the Expo notification so a
+  // notification permission/scheduling failure never silences an active outage.
+  const nativeOwnsAudio =
+    Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound
+      ? tryTriggerNativeAlarm({
+          reason: 'POWER_CUT',
+          sound: settings.alarmSoundName ?? 'alarm',
+          duration: settings.alarmDurationSeconds,
+          noPopup: settings.onlyAlarmNoPopup,
+        })
+      : false;
+
+  const channelId = nativeOwnsAudio
+    ? (settings.onlyAlarmNoPopup ? 'sg_alarm_visual_no_popup' : 'sg_alarm_visual')
+    : routing.channelId;
+
+  await scheduleNotification({
     title: 'Power Cut Detected',
     body:
       `Your home is now running on battery backup.\n` +
-      `Battery: ${soc}% Â· Load: ${load}W`,
+      `Battery: ${soc}% · Load: ${load}W`,
     data: { type: 'POWER_CUT', remote: context.remote === true },
-    sound: routing.sound as any,
+    sound: nativeOwnsAudio ? false : (routing.sound as any),
     color: serviceColors.danger,
-    ...(Platform.OS === 'android' && { channelId: routing.channelId }),
+    ...(Platform.OS === 'android' && { channelId }),
   });
-
-  if (Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound) {
-    try {
-      const soundId = settings.alarmSoundName ?? 'alarm';
-      OutageAlarm.triggerAlarm({
-        reason: 'POWER_CUT',
-        sound: soundId,
-        duration: settings.alarmDurationSeconds,
-        triggerTime: Date.now(),
-      });
-    } catch (err) {
-      console.warn('Failed to trigger native alarm:', err);
-    }
-  }
 }
 
 export async function sendGridRestoredNotification(
@@ -262,30 +309,38 @@ export async function sendGridRestoredNotification(
   const durationStr = hours > 0 ? `${hours}h ${mins}m` : `${minutes}m`;
   const routing = getNotificationRouting(false, settings, context);
 
+  let nativeOwnsAudio = false;
   if (Platform.OS === 'android') {
-    try {
-      // Always silence any running siren when grid restores.
-      OutageAlarm.stopAlarm();
-      if (routing.allowSiren && settings.useAlarmSound) {
-        OutageAlarm.triggerAlarm({
-          reason: 'GRID_RESTORED',
-          sound: 'chime',
-          duration: 5,
-          triggerTime: Date.now(),
-        });
+    if (routing.allowSiren && settings.useAlarmSound) {
+      // Preempt any running siren directly inside OutageAlarmService with the
+      // restoration chime instead of calling stopAlarm() + triggerAlarm()
+      // back-to-back (which raced service teardown and dropped the chime).
+      nativeOwnsAudio = tryTriggerNativeAlarm({
+        reason: 'GRID_RESTORED',
+        sound: 'chime',
+        duration: 5,
+        noPopup: settings.onlyAlarmNoPopup,
+      });
+      if (!nativeOwnsAudio) {
+        stopOutageAlarm();
       }
-    } catch (err) {
-      console.warn('Failed to stop/trigger native alarm:', err);
+    } else {
+      // Always silence any running siren when grid restores without chime.
+      stopOutageAlarm();
     }
   }
+
+  const channelId = nativeOwnsAudio
+    ? (settings.onlyAlarmNoPopup ? 'sg_alarm_visual_no_popup' : 'sg_alarm_visual')
+    : routing.channelId;
 
   await scheduleNotification({
     title: 'Grid Restored',
     body: `Duration: ${durationStr}\nBattery used: ${socDrop}%`,
     data: { type: 'GRID_RESTORED', durationMs, soc },
-    sound: routing.sound as any,
+    sound: nativeOwnsAudio ? false : (routing.sound as any),
     color: serviceColors.success,
-    ...(Platform.OS === 'android' && { channelId: routing.channelId }),
+    ...(Platform.OS === 'android' && { channelId }),
   });
 }
 
@@ -324,28 +379,28 @@ export async function sendBatteryCriticalNotification(
 ): Promise<void> {
   const routing = getNotificationRouting(true, settings, context);
 
-  const id = await scheduleNotification({
-    title: 'Battery Critical',
-    body: `Battery at ${soc}% â€” shutdown imminent if grid doesn't restore soon.`,
-    data: { type: 'BATTERY_CRITICAL', soc, remote: context.remote === true },
-    sound: routing.sound as any,
-    color: serviceColors.danger,
-    ...(Platform.OS === 'android' && { channelId: routing.channelId }),
-  });
+  const nativeOwnsAudio =
+    Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound
+      ? tryTriggerNativeAlarm({
+          reason: 'BATTERY_CRITICAL',
+          sound: settings.alarmSoundName ?? 'alarm',
+          duration: settings.alarmDurationSeconds,
+          noPopup: settings.onlyAlarmNoPopup,
+        })
+      : false;
 
-  if (Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound) {
-    try {
-      const soundId = settings.alarmSoundName ?? 'alarm';
-      OutageAlarm.triggerAlarm({
-        reason: 'BATTERY_CRITICAL',
-        sound: soundId,
-        duration: settings.alarmDurationSeconds,
-        triggerTime: Date.now(),
-      });
-    } catch (err) {
-      console.warn('Failed to trigger native alarm:', err);
-    }
-  }
+  const channelId = nativeOwnsAudio
+    ? (settings.onlyAlarmNoPopup ? 'sg_alarm_visual_no_popup' : 'sg_alarm_visual')
+    : routing.channelId;
+
+  await scheduleNotification({
+    title: 'Battery Critical',
+    body: `Battery at ${soc}% — shutdown imminent if grid doesn't restore soon.`,
+    data: { type: 'BATTERY_CRITICAL', soc, remote: context.remote === true },
+    sound: nativeOwnsAudio ? false : (routing.sound as any),
+    color: serviceColors.danger,
+    ...(Platform.OS === 'android' && { channelId }),
+  });
 }
 
 export async function sendSolarMilestoneNotification(
@@ -407,28 +462,28 @@ export async function sendTestNotification(
 ): Promise<void> {
   const routing = getNotificationRouting(true, settings, context);
 
-  const id = await scheduleNotification({
+  const nativeOwnsAudio =
+    Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound
+      ? tryTriggerNativeAlarm({
+          reason: 'ALARM_TEST',
+          sound: settings.alarmSoundName ?? 'alarm',
+          duration: settings.alarmDurationSeconds,
+          noPopup: settings.onlyAlarmNoPopup,
+        })
+      : false;
+
+  const channelId = nativeOwnsAudio
+    ? (settings.onlyAlarmNoPopup ? 'sg_alarm_visual_no_popup' : 'sg_alarm_visual')
+    : routing.channelId;
+
+  await scheduleNotification({
     title: 'Outage Alarm Test',
     body: 'SolarGuard alarm sound test is working successfully!',
     data: { type: 'ALARM_TEST' },
-    sound: routing.sound as any,
+    sound: nativeOwnsAudio ? false : (routing.sound as any),
     color: serviceColors.danger,
-    ...(Platform.OS === 'android' && { channelId: routing.channelId }),
+    ...(Platform.OS === 'android' && { channelId }),
   });
-
-  if (Platform.OS === 'android' && routing.allowSiren && settings.useAlarmSound) {
-    try {
-      const soundId = settings.alarmSoundName ?? 'alarm';
-      OutageAlarm.triggerAlarm({
-        reason: 'ALARM_TEST',
-        sound: soundId,
-        duration: settings.alarmDurationSeconds,
-        triggerTime: Date.now(),
-      });
-    } catch (err) {
-      console.warn('Failed to trigger native alarm:', err);
-    }
-  }
 }
 
 // â”€â”€â”€ Expo Go notice helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

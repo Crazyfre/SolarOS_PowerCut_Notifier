@@ -132,16 +132,48 @@ export async function fetchTelemetry(systemId: string): Promise<TelemetryData> {
   }
 }
 
+const MIN_VALID_TIMESTAMP_MS = Date.UTC(2015, 0, 1);
+
+/**
+ * Parse an inverter source timestamp (Unix seconds, Unix ms, numeric string,
+ * or ISO/date string) into Unix ms. Returns null when absent or invalid.
+ */
+export function parseTelemetryTimestamp(raw: unknown): number | null {
+  if (raw == null || raw === '') return null;
+  let ms: number;
+  if (typeof raw === 'number') {
+    ms = raw;
+  } else if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^\d+(\.\d+)?$/.test(trimmed)) {
+      ms = Number(trimmed);
+    } else {
+      ms = Date.parse(trimmed);
+    }
+  } else {
+    return null;
+  }
+  if (!Number.isFinite(ms)) return null;
+  // Convert 10-digit Unix seconds to milliseconds.
+  if (ms >= 1e9 && ms < 1e12) ms = Math.round(ms * 1000);
+  return ms >= MIN_VALID_TIMESTAMP_MS ? Math.round(ms) : null;
+}
+
 async function fetchTelemetryOnce(systemId: string): Promise<TelemetryData> {
 
   const mapTelemetry = async (data: any): Promise<TelemetryData> => {
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid telemetry response.');
     const overrides = await DevOverridesStore.getOverrides();
+    const sourceTimestampMs = parseTelemetryTimestamp(
+      data.lastUpdateTime ?? data.collectionTime ?? data.updateTime
+    );
     const mapped: TelemetryData = {
       ...data,
       systemId,
       pvPower: data.pvPower ?? data.generationPower,
       batteryPower: data.batteryPower ?? 0, // default if not set
+      ...(sourceTimestampMs !== null ? { sourceTimestampMs } : {}),
     };
     if (overrides.enabled) {
       let activeGridStatus = overrides.gridRelayStatus;

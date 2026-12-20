@@ -181,6 +181,12 @@ export const ForegroundServiceManager = {
       if (activeRun && !activeRun.cancelled && activeRun.geofenced === geofenced) return;
       if (activeRun) await stopCurrentService();
       if (!(await Store.getSystemId())) return;
+      // Android 15+ (API 35+) blocks starting a dataSync FGS from BOOT_COMPLETED
+      // (ForegroundServiceStartNotAllowedException). Fall back to remote polling.
+      if (reason === 'boot' && !geofenced && isDataSyncBudgetEnforced()) {
+        await armRemotePolling();
+        return;
+      }
       await notifee.createChannel({ id: MONITORING_CHANNEL_ID, name: 'SolarGuard Monitoring Service', importance: AndroidImportance.DEFAULT });
       if (reason === 'user') await notifee.requestPermission();
       const run: ServiceRun = { cancelled: false, geofenced, outsideSamples: 0,

@@ -27,6 +27,7 @@
         "android.permission.ACCESS_FINE_LOCATION",
         "android.permission.ACCESS_BACKGROUND_LOCATION",
         "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
         "android.permission.INTERNET",
         "android.permission.WAKE_LOCK"
       ],
@@ -47,7 +48,7 @@
         }
       ],
       "expo-task-manager",
-      "expo-background-fetch",
+      "expo-background-task",
       [
         "expo-notifications",
         {

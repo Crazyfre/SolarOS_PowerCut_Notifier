@@ -73,7 +73,117 @@ jobs:
             ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
           fi
 
-      # ── 8. Upload APK Artifacts (Private) ─────────────────────────────────
+      # ── 8. Verify 16 KB ELF page alignment ────────────────────────────────
+      - name: Verify 16 KB ELF page alignment
+        run: |
+          python3 - <<'PY'
+          import struct
+          import sys
+          import zipfile
+          from pathlib import Path
+
+          PAGE_SIZE = 16384  # 0x4000
+          PT_LOAD = 1
+          TARGET_ABIS = ("lib/arm64-v8a/", "lib/x86_64/")
+
+          apks = [
+              p for p in (
+                  Path("android/app/build/outputs/apk/release/app-release.apk"),
+                  Path("android/app/build/outputs/apk/debug/app-debug.apk"),
+              )
+              if p.is_file()
+          ]
+          if not apks:
+              print("ERROR: No built APKs found to verify.", file=sys.stderr)
+              sys.exit(1)
+
+          total_checked = 0
+          elf_failures = []
+
+          for apk_path in apks:
+              apk_checked = 0
+              zip_aligned = 0
+              zip_compressed = 0
+              zip_unaligned = []
+
+              with apk_path.open("rb") as raw_apk, zipfile.ZipFile(apk_path) as zf:
+                  for info in zf.infolist():
+                      name = info.filename
+                      if not (name.endswith(".so") and name.startswith(TARGET_ABIS)):
+                          continue
+
+                      apk_checked += 1
+                      total_checked += 1
+
+                      # Check APK zip entry alignment for uncompressed native libs
+                      if info.compress_type == zipfile.ZIP_STORED:
+                          raw_apk.seek(info.header_offset + 26)
+                          fname_len, extra_len = struct.unpack("<HH", raw_apk.read(4))
+                          data_offset = info.header_offset + 30 + fname_len + extra_len
+                          if data_offset % PAGE_SIZE == 0:
+                              zip_aligned += 1
+                          else:
+                              zip_unaligned.append(f"{name} (offset=0x{data_offset:x})")
+                      else:
+                          zip_compressed += 1
+
+                      # Parse ELF64 program headers and verify all PT_LOAD p_align >= 16384
+                      data = zf.read(info)
+                      if len(data) < 64 or data[:4] != b"\x7fELF" or data[4] != 2 or data[5] not in (1, 2):
+                          elf_failures.append(f"{apk_path}: {name} (not a valid ELF64 binary)")
+                          continue
+
+                      endian = "<" if data[5] == 1 else ">"
+                      e_phoff = struct.unpack_from(f"{endian}Q", data, 32)[0]
+                      e_phentsize, e_phnum = struct.unpack_from(f"{endian}HH", data, 54)
+                      if e_phentsize < 56:
+                          elf_failures.append(f"{apk_path}: {name} (invalid e_phentsize={e_phentsize})")
+                          continue
+
+                      bad_aligns = []
+                      load_count = 0
+                      for i in range(e_phnum):
+                          off = e_phoff + i * e_phentsize
+                          if off + 56 > len(data):
+                              bad_aligns.append("truncated-phdr")
+                              break
+                          p_type = struct.unpack_from(f"{endian}I", data, off)[0]
+                          if p_type == PT_LOAD:
+                              load_count += 1
+                              p_align = struct.unpack_from(f"{endian}Q", data, off + 48)[0]
+                              if p_align < PAGE_SIZE:
+                                  bad_aligns.append(f"0x{p_align:x}")
+
+                      if load_count == 0:
+                          elf_failures.append(f"{apk_path}: {name} (no PT_LOAD segments)")
+                      elif bad_aligns:
+                          elf_failures.append(
+                              f"{apk_path}: {name} (PT_LOAD p_align < 0x4000: {', '.join(bad_aligns)})"
+                          )
+
+              print(
+                  f"[{apk_path}] Checked {apk_checked} 64-bit .so files "
+                  f"(zip: {zip_aligned} aligned, {zip_compressed} compressed, {len(zip_unaligned)} uncompressed-unaligned)"
+              )
+              if zip_unaligned:
+                  print(f"  Uncompressed .so entries not 16 KB aligned in {apk_path}:")
+                  for entry in zip_unaligned:
+                      print(f"    - {entry}")
+
+          if total_checked == 0:
+              print("ERROR: No lib/arm64-v8a/*.so or lib/x86_64/*.so entries found in built APKs.", file=sys.stderr)
+              sys.exit(1)
+
+          if elf_failures:
+              print("\nERROR: 16 KB ELF PT_LOAD alignment check failed:", file=sys.stderr)
+              for item in elf_failures:
+                  print(f"  - {item}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"\nPASS: All {total_checked} 64-bit .so libraries across {len(apks)} APK(s) are 16 KB PT_LOAD aligned.")
+          PY
+
+      # ── 9. Upload APK Artifacts (Private) ─────────────────────────────────
       - name: Upload APK Artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -83,7 +193,7 @@ jobs:
             android/app/build/outputs/apk/release/app-release.apk
           retention-days: 7
 
-      # ── 9. Create Public GitHub Release ───────────────────────────────────
+      # ── 10. Create Public GitHub Release ──────────────────────────────────
       - name: Create GitHub Release
         if: startsWith(github.ref_name, 'release-')
         uses: softprops/action-gh-release@v2

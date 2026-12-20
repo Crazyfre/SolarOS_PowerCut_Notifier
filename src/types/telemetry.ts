@@ -54,7 +54,9 @@ export interface TelemetryData {
   inverterCount?: number;
   batteryCount?: number;
   systemId?: string | number;
-  lastUpdateTime?: string;
+  lastUpdateTime?: string | number;
+  /** Parsed Unix ms timestamp of when the inverter last reported telemetry. */
+  sourceTimestampMs?: number;
 }
 
 export interface OutageRecord {

@@ -3,8 +3,8 @@ import * as Location from 'expo-location';
 import { AppSettings, HomeZone } from '../types/telemetry';
 import { GeofenceStore, isInsideZone } from '../storage/geofenceStore';
 import { DevOverridesStore } from '../storage/devOverridesStore';
-import { GEOFENCE_TASK } from './geofenceTasks';
 import {
+  GEOFENCE_TASK,
   GEOFENCE_REMOTE_POLL_TASK,
   REMOTE_POLL_MIN_INTERVAL_MINUTES,
   armRemotePolling,

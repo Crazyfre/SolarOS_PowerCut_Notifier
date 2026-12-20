@@ -10,7 +10,13 @@ import { DEFAULT_SETTINGS } from '../storage/settingsStore';
 import { DevOverridesStore } from '../storage/devOverridesStore';
 
 const OUTAGE_HISTORY_KEY = 'sg_outage_history';
+const MAX_GRID_ALERT_ATTEMPTS = 5;
+const MAX_GRID_ALERT_AGE_MS = 2 * 60 * 60 * 1000;
 let detectionQueue: Promise<void> = Promise.resolve();
+
+type PendingGridAlert =
+  | { type: 'POWER_CUT'; createdAt: number; attempts: number; telemetry: TelemetryData }
+  | { type: 'GRID_RESTORED'; createdAt: number; attempts: number; durationMs: number; soc: number; socDrop: number };
 
 interface DetectionState {
   gridStatus?: 'on' | 'off';
@@ -21,6 +27,7 @@ interface DetectionState {
   criticalSent?: boolean;
   batteryStatus?: string;
   overSolarAt?: number;
+  pendingGridAlert?: PendingGridAlert;
 }
 
 export async function loadOutageHistory(systemId?: string): Promise<OutageRecord[]> {
@@ -99,7 +106,9 @@ async function detect(telemetry: TelemetryData, settings: AppSettings, context: 
     }
     // First observation establishes a baseline; the outage may predate us.
     if (lastStatus === 'on' && (settings.alertOnPowerCut || settings.alertOnGridOffOnly)) {
-      alerts.push(() => sendPowerCutNotification(telemetry, settings, context));
+      state.pendingGridAlert = { type: 'POWER_CUT', createdAt: now, attempts: 0, telemetry };
+    } else if (state.pendingGridAlert?.type === 'GRID_RESTORED') {
+      delete state.pendingGridAlert;
     }
   } else if (currentStatus === 'on' && lastStatus === 'off') {
     const durationMs = Math.max(0, now - (state.outageStart ?? now));
@@ -112,9 +121,11 @@ async function detect(telemetry: TelemetryData, settings: AppSettings, context: 
       outage.minBatterySoc = Math.min(outage.minBatterySoc ?? soc, soc);
       historyChanged = true;
     }
-    stopOutageAlarm();
     if (settings.alertOnPowerCut && !settings.alertOnGridOffOnly) {
-      alerts.push(() => sendGridRestoredNotification(durationMs, soc, settings, socDrop, context));
+      state.pendingGridAlert = { type: 'GRID_RESTORED', createdAt: now, attempts: 0, durationMs, soc, socDrop };
+    } else {
+      stopOutageAlarm();
+      if (state.pendingGridAlert?.type === 'POWER_CUT') delete state.pendingGridAlert;
     }
     delete state.outageStart;
     delete state.outageId;
@@ -123,6 +134,30 @@ async function detect(telemetry: TelemetryData, settings: AppSettings, context: 
     state.criticalSent = false;
   }
   state.gridStatus = currentStatus;
+
+  // Durable outbox: deliver or retry a pending grid transition alert while it
+  // still matches the current grid state and hasn't expired.
+  if (state.pendingGridAlert) {
+    const pending = state.pendingGridAlert;
+    const stale =
+      now - pending.createdAt > MAX_GRID_ALERT_AGE_MS ||
+      pending.attempts >= MAX_GRID_ALERT_ATTEMPTS ||
+      (pending.type === 'POWER_CUT' && currentStatus !== 'off') ||
+      (pending.type === 'GRID_RESTORED' && currentStatus !== 'on');
+    if (stale) {
+      delete state.pendingGridAlert;
+    } else {
+      alerts.push(async () => {
+        pending.attempts += 1;
+        if (pending.type === 'POWER_CUT') {
+          await sendPowerCutNotification(pending.telemetry, settings, context);
+        } else {
+          await sendGridRestoredNotification(pending.durationMs, pending.soc, settings, pending.socDrop, context);
+        }
+        if (state.pendingGridAlert === pending) delete state.pendingGridAlert;
+      });
+    }
+  }
 
   if (currentStatus === 'off') {
     if (settings.alertOnBatteryPercent && Number.isFinite(soc)) {

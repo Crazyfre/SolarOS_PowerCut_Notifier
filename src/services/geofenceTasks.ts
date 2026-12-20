@@ -1,5 +1,5 @@
 import * as TaskManager from 'expo-task-manager';
-import * as BackgroundFetch from 'expo-background-fetch';
+import * as BackgroundTask from 'expo-background-task';
 import { LocationGeofencingEventType } from 'expo-location';
 import { fetchTelemetry } from '../api/solar';
 import { Store } from '../storage/secureStore';
@@ -7,10 +7,10 @@ import { SettingsStore } from '../storage/settingsStore';
 import { GeofenceStore } from '../storage/geofenceStore';
 import { detectAndAlert } from './stateDetector';
 import { ForegroundServiceManager } from './foregroundService';
-import { GEOFENCE_REMOTE_POLL_TASK } from './remotePolling';
+import { GEOFENCE_TASK, GEOFENCE_REMOTE_POLL_TASK } from './remotePolling';
 import { isDataSyncBudgetEnforced, DataSyncBudgetStore } from '../storage/dataSyncBudgetStore';
 
-export const GEOFENCE_TASK = 'solarguard_home_geofence';
+export { GEOFENCE_TASK };
 
 /**
  * Run one telemetry poll + detection with the fence context applied.
@@ -156,13 +156,13 @@ async function geofenceTaskExecutor({
 TaskManager.defineTask(GEOFENCE_TASK, geofenceTaskExecutor);
 
 /**
- * Background-fetch task: periodic low-cadence telemetry check while the
- * device is outside the home zone (or geofenced mode is inactive).
+ * WorkManager-backed background task: periodic low-cadence telemetry check
+ * while the device is outside the home zone (or dataSync budget is degraded).
  * Grid transitions are still detected; alarms degrade to notifications.
  */
-async function remotePollTaskExecutor(): Promise<BackgroundFetch.BackgroundFetchResult> {
+async function remotePollTaskExecutor(): Promise<BackgroundTask.BackgroundTaskResult> {
   if (!(await shouldRemotePoll())) {
-    return BackgroundFetch.BackgroundFetchResult.NoData;
+    return BackgroundTask.BackgroundTaskResult.Success;
   }
 
   console.log('[RemotePoll] Background telemetry check running...');
@@ -172,12 +172,12 @@ async function remotePollTaskExecutor(): Promise<BackgroundFetch.BackgroundFetch
     const msg = err?.message ?? String(err);
     if (msg === 'AUTH_REQUIRED') {
       console.warn('[RemotePoll] Login required — skipping cycles until re-auth.');
-      return BackgroundFetch.BackgroundFetchResult.NoData;
+      return BackgroundTask.BackgroundTaskResult.Success;
     }
     console.warn('[RemotePoll] Poll failed:', msg);
-    return BackgroundFetch.BackgroundFetchResult.Failed;
+    return BackgroundTask.BackgroundTaskResult.Failed;
   }
-  return BackgroundFetch.BackgroundFetchResult.NewData;
+  return BackgroundTask.BackgroundTaskResult.Success;
 }
 
 TaskManager.defineTask(GEOFENCE_REMOTE_POLL_TASK, remotePollTaskExecutor);

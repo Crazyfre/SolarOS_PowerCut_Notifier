@@ -4,6 +4,7 @@ export interface OutageAlarmOptions {
   reason: string;
   sound: string;
   duration: number;
+  noPopup?: boolean;
   triggerTime?: number;
 }
 
@@ -12,6 +13,8 @@ interface OutageAlarmModuleType {
   stopAlarm(): void;
   isAlarmPlaying(): boolean;
   isIgnoringBatteryOptimizations(): boolean;
+  canScheduleExactAlarms(): boolean;
+  openExactAlarmSettings(): void;
   /** Stable OS boot counter; empty when unavailable. */
   getBootId(): string;
 }
@@ -23,6 +26,8 @@ const OutageAlarm: OutageAlarmModuleType = nativeModule ?? {
   stopAlarm: () => {},
   isAlarmPlaying: () => false,
   isIgnoringBatteryOptimizations: unavailable,
+  canScheduleExactAlarms: unavailable,
+  openExactAlarmSettings: () => {},
   getBootId: () => '',
 };
 export default OutageAlarm;

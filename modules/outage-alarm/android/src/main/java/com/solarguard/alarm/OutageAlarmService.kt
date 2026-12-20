@@ -12,8 +12,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.content.pm.ServiceInfo
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 
 enum class AlarmState {
@@ -35,6 +37,8 @@ class OutageAlarmService : Service() {
         private const val NOTIFICATION_ID = 9110
         private const val CHANNEL_ID = "solarguard_native_alarm_channel_v3"
         private const val CHANNEL_NAME = "SolarGuard Native Alarms"
+        private const val SILENT_CHANNEL_ID = "solarguard_native_alarm_silent_v3"
+        private const val SILENT_CHANNEL_NAME = "SolarGuard Native Alarms (No Popup)"
         
         const val ACTION_START = "com.solarguard.alarm.ACTION_START"
         const val ACTION_STOP = "com.solarguard.alarm.ACTION_STOP"
@@ -42,6 +46,7 @@ class OutageAlarmService : Service() {
         const val EXTRA_REASON = "extra_reason"
         const val EXTRA_SOUND_NAME = "extra_sound_name"
         const val EXTRA_DURATION = "extra_duration"
+        const val EXTRA_NO_POPUP = "extra_no_popup"
 
         private const val COOLDOWN_MS = 60000L
 
@@ -57,15 +62,25 @@ class OutageAlarmService : Service() {
 
         const val EXTRA_TRIGGER_TIME = "extra_trigger_time"
 
-        fun start(context: Context, reason: String, soundName: String, durationSeconds: Int, triggerTime: Long) {
+        fun start(
+            context: Context,
+            reason: String,
+            soundName: String,
+            durationSeconds: Int,
+            triggerTime: Long,
+            noPopup: Boolean = false
+        ) {
             val now = System.currentTimeMillis()
+            val isRestore = reason == "GRID_RESTORED"
 
-            if (currentState != AlarmState.IDLE) {
+            // Allow GRID_RESTORED to preempt/replace an active outage siren
+            // directly inside the running service instead of racing stop -> start.
+            if (!isRestore && currentState != AlarmState.IDLE) {
                 Log.d(TAG, "[Alarm Ignored] Reason: Already Running (State: $currentState)")
                 return
             }
 
-            if (reason != "GRID_RESTORED" && now - lastTriggerTime < COOLDOWN_MS) {
+            if (!isRestore && now - lastTriggerTime < COOLDOWN_MS) {
                 val elapsed = now - lastTriggerTime
                 Log.d(TAG, "[Alarm Ignored] Reason: Cooldown Active (Elapsed: ${elapsed / 1000}s / ${COOLDOWN_MS / 1000}s)")
                 return
@@ -79,6 +94,7 @@ class OutageAlarmService : Service() {
                 putExtra(EXTRA_SOUND_NAME, soundName)
                 putExtra(EXTRA_DURATION, durationSeconds)
                 putExtra(EXTRA_TRIGGER_TIME, triggerTime)
+                putExtra(EXTRA_NO_POPUP, noPopup)
             }
 
             // Use startForegroundService so this works when invoked from any
@@ -116,13 +132,20 @@ class OutageAlarmService : Service() {
         val threadName = Thread.currentThread().name
         val action = intent?.action
 
+        val noPopup = intent?.getBooleanExtra(EXTRA_NO_POPUP, false) ?: false
+
         // If we were started via startForegroundService we MUST promote to
         // foreground within ~5s regardless of the action, or the system
         // crashes the app with ForegroundServiceDidNotStartInTimeException.
         // Promote first for every path, then branch on the action.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                startForeground(NOTIFICATION_ID, buildNotification())
+                val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                } else {
+                    0
+                }
+                ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(noPopup), fgsType)
             } catch (e: Exception) {
                 Log.e(TAG, "startForeground failed — stopping to avoid ANR/crash", e)
                 stopSelf()
@@ -150,6 +173,11 @@ class OutageAlarmService : Service() {
 
             val latency = entryTime - triggerTime
             Log.d(TAG, "[Service] onStartCommand entered on thread: $threadName. Time since JS trigger: ${latency}ms")
+
+            // Cancel any previous auto-stop timer and wake lock before replacing playback.
+            stopRunnable?.let { handler.removeCallbacks(it) }
+            stopRunnable = null
+            releaseWakeLock()
 
             currentState = AlarmState.STARTING
             Log.d(TAG, "[Alarm Triggered] Reason: $reason, Sound: $soundName, Duration: ${durationSeconds}s")
@@ -200,8 +228,8 @@ class OutageAlarmService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
-        createNotificationChannel()
+    private fun buildNotification(noPopup: Boolean = false): Notification {
+        createNotificationChannels()
 
         val dismissIntent = Intent(this, OutageAlarmService::class.java).apply {
             action = ACTION_STOP
@@ -224,13 +252,16 @@ class OutageAlarmService : Service() {
             )
         }
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val channelId = if (noPopup) SILENT_CHANNEL_ID else CHANNEL_ID
+        val priority = if (noPopup) NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_MAX
+
+        return NotificationCompat.Builder(this, channelId)
             .setContentTitle("🚨 SolarGuard Critical Alarm")
             .setContentText("Emergency outage event detected!")
             .setSmallIcon(resources.getIdentifier("notification_icon", "drawable", packageName).let {
                 if (it != 0) it else android.R.drawable.ic_lock_idle_alarm
             })
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(priority)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setOngoing(true)
             .setAutoCancel(false)
@@ -243,9 +274,11 @@ class OutageAlarmService : Service() {
             .build()
     }
 
-    private fun createNotificationChannel() {
+    private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+            val popupChannel = NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
@@ -255,8 +288,19 @@ class OutageAlarmService : Service() {
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 500, 250, 500)
             }
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            manager.createNotificationChannel(channel)
+            manager.createNotificationChannel(popupChannel)
+
+            val noPopupChannel = NotificationChannel(
+                SILENT_CHANNEL_ID,
+                SILENT_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Emergency alarms for SolarGuard without heads-up popup"
+                setSound(null, null)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 500, 250, 500)
+            }
+            manager.createNotificationChannel(noPopupChannel)
         }
     }
 

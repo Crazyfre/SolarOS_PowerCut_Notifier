@@ -28,6 +28,41 @@ test('monthly savings account for solar avoiding the configured bill cliff', () 
   assert.equal(result.cliff.distanceToCliff, 10);
 });
 
+test('net-billing bills imports at retail slabs and credits exports at APPC without banking', () => {
+  const load = createLoader();
+  const engine = load('src/services/financialEngine.ts').FinancialEngine;
+  const tariff = load('src/services/tariff/ksebTariff.ts');
+  const cfg = { ...tariff.DEFAULT_KSEB_TARIFF, scheme: 'net-billing' };
+  const result = engine.computeSavings(
+    { useMonth: 260, buyMonth: 160, gridMonth: 80, generationValue: 10, gridValue: 4, buyValue: 2 },
+    cfg
+  );
+  const expectedMonthly = Math.round((tariff.estimateBill(260, cfg).total - tariff.estimateBill(160, cfg).total + 80 * cfg.appcRate) * 100) / 100;
+  assert.equal(result.monthly.savings, expectedMonthly);
+  assert.equal(result.bankedSurplusUnits, 0);
+  assert.equal(result.bankedSurplusValue, 0);
+  assert.equal(result.cliff.distanceToCliff, 90);
+  assert.equal(result.cliff.keptUnderCliff, true);
+});
+
+test('gross-metering values all solar generation at APPC and does not offset consumption cliff', () => {
+  const load = createLoader();
+  const engine = load('src/services/financialEngine.ts').FinancialEngine;
+  const tariff = load('src/services/tariff/ksebTariff.ts');
+  const cfg = { ...tariff.DEFAULT_KSEB_TARIFF, scheme: 'gross-metering' };
+  const result = engine.computeSavings(
+    { useMonth: 260, buyMonth: 260, generationMonth: 200, generationValue: 10, generationTotal: 1000 },
+    cfg
+  );
+  assert.equal(result.monthly.savings, 630);
+  assert.equal(result.today.savings, 31.5);
+  assert.equal(result.today.estimatedAtRate, 3.15);
+  assert.equal(result.lifetime.savings, 3150);
+  assert.equal(result.bankedSurplusUnits, 0);
+  assert.equal(result.cliff.keptUnderCliff, false);
+  assert.equal(result.cliff.distanceToCliff, -10);
+});
+
 test('report uses the configured battery capacity and escapes station names', async () => {
   let html, shared;
   const load = createLoader({

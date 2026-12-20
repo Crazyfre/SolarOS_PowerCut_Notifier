@@ -1,6 +1,6 @@
 // ScreenHeader — the single header pattern for all screens.
 // Display-face title, optional live subtitle (with breathing dot),
-// right action slot, bottom hairline. Handles the top safe area once.
+// right action slot, bottom hairline. Handles top and horizontal safe areas once.
 
 import React from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
@@ -31,7 +31,7 @@ export function ScreenHeader({
 
   return (
     <SafeAreaView
-      edges={['top'] as Edge[]}
+      edges={['top', 'left', 'right'] as Edge[]}
       style={{ backgroundColor: colors.background }}
     >
       <View style={styles.header}>

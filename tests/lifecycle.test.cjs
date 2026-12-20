@@ -99,6 +99,21 @@ test('budget exhaustion hands off before HTTP and stops despite a network failur
   assert.equal(env.manager.isServiceRunning(), false);
 });
 
+test('Android 15+ boot start skips dataSync FGS and arms remote polling instead', async () => {
+  const env = serviceEnvironment({ geofenced: false });
+  await env.manager.startService('boot');
+  assert.equal(env.armed(), 1);
+  assert.equal(env.displayed.length, 0);
+  assert.equal(env.manager.isServiceRunning(), false);
+
+  // Geofenced (location-typed) boot start remains allowed.
+  const geoEnv = serviceEnvironment({ geofenced: true, inside: true });
+  await geoEnv.manager.startService('boot');
+  assert.equal(geoEnv.displayed.length, 1);
+  assert.deepEqual(geoEnv.displayed[0].android.foregroundServiceTypes, [8]);
+  await geoEnv.manager.stopService();
+});
+
 test('failed geofence permissions select dataSync fallback rather than location', async () => {
   const env = serviceEnvironment({ geofenced: true, effectiveMode: 'always' });
   await env.manager.startService();
@@ -117,13 +132,13 @@ test('runtime type stays fixed until a deliberate service restart', async () => 
   await running;
 });
 
-test('remote polling registers a 15-minute interval in seconds', async () => {
+test('remote polling registers a 15-minute WorkManager interval in minutes', async () => {
   let options;
-  const load = createLoader({ 'expo-background-fetch': {
+  const load = createLoader({ 'expo-background-task': {
     registerTaskAsync: async (_name, config) => { options = config; }, unregisterTaskAsync: async () => {},
   } });
   await load('src/services/remotePolling.ts').armRemotePolling();
-  assert.equal(options.minimumInterval, 900);
+  assert.equal(options.minimumInterval, 15);
 });
 
 function fenceEnvironment() {
@@ -133,8 +148,7 @@ function fenceEnvironment() {
     '@react-native-async-storage/async-storage': disk,
     'react-native': { Platform: { OS: 'android', Version: 35 } },
     [abs('modules/outage-alarm')]: { getBootId: () => '1' },
-    [abs('src/services/geofenceTasks')]: { GEOFENCE_TASK: 'home' },
-    'expo-background-fetch': {},
+    'expo-background-task': {},
     'expo-location': {
       getForegroundPermissionsAsync: async () => ({ status: 'granted' }),
       getBackgroundPermissionsAsync: async () => ({ status: 'granted' }),
@@ -189,7 +203,7 @@ test('concurrent fence state updates retain both transition and registration fie
 test('remote background checks cover an inside-zone service that could not start', async () => {
   const load = createLoader({
     'expo-task-manager': { defineTask: () => {} },
-    'expo-background-fetch': {}, 'expo-location': { LocationGeofencingEventType: { Enter: 1, Exit: 2 } },
+    'expo-background-task': { BackgroundTaskResult: { Success: 1, Failed: 2 } }, 'expo-location': { LocationGeofencingEventType: { Enter: 1, Exit: 2 } },
     [abs('src/api/solar')]: {}, [abs('src/storage/secureStore')]: {},
     [abs('src/services/stateDetector')]: {},
     [abs('src/storage/settingsStore')]: { SettingsStore: { loadSettings: async () => ({ monitoringMode: 'geofenced', homeZone: {} }) } },
