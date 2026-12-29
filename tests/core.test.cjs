@@ -469,3 +469,22 @@ test('release comparison handles beta versions and release-v workflow tags', () 
   assert.equal(compare('v3.2.0+build.5', '3.1.6'), 1);
   assert.equal(compare('bad-version', '3.1.6'), 0);
 });
+
+test('selectApkAsset prefers release APKs, validates trusted GitHub URLs, and parses sha256 digest', () => {
+  const { sanitizeApkUrl, selectApkAsset } = environment().load('src/services/updateChecker.ts');
+  const sha = 'a'.repeat(64);
+  const trustedBase = 'https://github.com/Crazyfre/SolarOS_PowerCut_Notifier/releases/download/release-v3.2.0';
+  assert.equal(sanitizeApkUrl(`http://github.com/Crazyfre/SolarOS_PowerCut_Notifier/releases/download/v1/app.apk`), null);
+  assert.equal(sanitizeApkUrl('https://evil.example/app-release.apk'), null);
+  assert.equal(sanitizeApkUrl(`${trustedBase}/notes.txt`), null);
+  const picked = selectApkAsset([
+    { name: 'app-debug.apk', browser_download_url: `${trustedBase}/app-debug.apk`, size: 10 },
+    { name: 'evil.apk', browser_download_url: 'https://evil.example/evil.apk', size: 10 },
+    { name: 'app-release.apk', browser_download_url: `${trustedBase}/app-release.apk`, digest: `sha256:${sha.toUpperCase()}`, size: 12345 },
+  ]);
+  assert.deepEqual(picked, {
+    apkUrl: `${trustedBase}/app-release.apk`,
+    apkSha256: sha,
+    apkSizeBytes: 12345,
+  });
+});

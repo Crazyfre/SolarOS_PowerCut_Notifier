@@ -7,7 +7,7 @@ import React, {
   useRef,
   ReactNode,
 } from 'react';
-import { AppState as RNAppState } from 'react-native';
+import { Alert, AppState as RNAppState, Linking, Platform } from 'react-native';
 import { Store } from '../storage/secureStore';
 import { fetchTelemetry } from '../api/solar';
 import { detectAndAlert, loadOutageHistory } from '../services/stateDetector';
@@ -25,8 +25,27 @@ import {
 } from '../services/geofenceService';
 import { GeofenceStore, GeofenceState } from '../storage/geofenceStore';
 import { DataSyncBudgetStore } from '../storage/dataSyncBudgetStore';
+import OutageAlarm from '../../modules/outage-alarm';
 
 // ─── Context types ────────────────────────────────────────────────────────────
+
+export type UpdateStatus = 'idle' | 'downloading' | 'ready' | 'error';
+
+export interface UpdateState {
+  status: UpdateStatus;
+  progress: number;
+  apkPath: string | null;
+  error: string | null;
+}
+
+const INITIAL_UPDATE_STATE: UpdateState = {
+  status: 'idle',
+  progress: 0,
+  apkPath: null,
+  error: null,
+};
+
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 interface AppContextValue {
   // Auth
@@ -58,6 +77,8 @@ interface AppContextValue {
 
   // Updates
   updateInfo: UpdateInfo | null;
+  updateState: UpdateState;
+  installUpdate: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -80,6 +101,7 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateState>(INITIAL_UPDATE_STATE);
   const [geofenceState, setGeofenceState] = useState<GeofenceState>({
     inside: null,
     lastTransitionAt: null,
@@ -96,8 +118,173 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
   const settingsRef = useRef(settings);
   const fetchInFlight = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const modeQueue = useRef<Promise<void>>(Promise.resolve());
+  const updateInfoRef = useRef<UpdateInfo | null>(null);
+  const updateStateRef = useRef<UpdateState>(INITIAL_UPDATE_STATE);
+  const updateDownloadVersionRef = useRef<string | null>(null);
+  const promptedUpdateVersionRef = useRef<string | null>(null);
+  const awaitingInstallPermissionRef = useRef<string | null>(null);
+  const lastUpdateCheckRef = useRef(0);
+  const progressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mountedRef = useRef(true);
   systemIdRef.current = systemId;
   settingsRef.current = settings;
+  updateInfoRef.current = updateInfo;
+  updateStateRef.current = updateState;
+
+  const stopProgressPolling = useCallback(() => {
+    if (progressTimerRef.current) {
+      clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  }, []);
+
+  const applyUpdateState = useCallback((next: UpdateState) => {
+    updateStateRef.current = next;
+    if (mountedRef.current) setUpdateState(next);
+  }, []);
+
+  const launchInstaller = useCallback((apkPath: string) => {
+    try {
+      const result = OutageAlarm.installUpdateApk(apkPath);
+      if (result === 'PERMISSION_REQUIRED') {
+        awaitingInstallPermissionRef.current = apkPath;
+        Alert.alert(
+          'Allow app updates',
+          'Enable "Allow from this source" for SolarGuard in Settings to install the downloaded update.',
+          [
+            {
+              text: 'Cancel',
+              style: 'cancel',
+              onPress: () => { awaitingInstallPermissionRef.current = null; },
+            },
+            {
+              text: 'Open Settings',
+              onPress: () => OutageAlarm.openInstallPermissionSettings(),
+            },
+          ],
+        );
+      } else {
+        awaitingInstallPermissionRef.current = null;
+      }
+    } catch {
+      awaitingInstallPermissionRef.current = null;
+      const releaseUrl = updateInfoRef.current?.releaseUrl;
+      Alert.alert(
+        'Update install failed',
+        'Could not open the Android installer for this update.',
+        releaseUrl
+          ? [
+              { text: 'Cancel', style: 'cancel' },
+              { text: 'Open GitHub', onPress: () => { Linking.openURL(releaseUrl).catch(() => {}); } },
+            ]
+          : undefined,
+      );
+    }
+  }, []);
+
+  const downloadAndPromptUpdate = useCallback(async (info: UpdateInfo) => {
+    if (Platform.OS !== 'android' || !info.apkUrl) return;
+    if (updateDownloadVersionRef.current === info.latestVersion) return;
+    if (
+      updateStateRef.current.status === 'ready' &&
+      updateStateRef.current.apkPath &&
+      updateInfoRef.current?.latestVersion === info.latestVersion
+    ) {
+      launchInstaller(updateStateRef.current.apkPath);
+      return;
+    }
+
+    updateDownloadVersionRef.current = info.latestVersion;
+    applyUpdateState({ status: 'downloading', progress: 0, apkPath: null, error: null });
+    stopProgressPolling();
+    progressTimerRef.current = setInterval(() => {
+      try {
+        const progress = OutageAlarm.getUpdateDownloadProgress();
+        if (updateStateRef.current.status === 'downloading' && progress !== updateStateRef.current.progress) {
+          applyUpdateState({ ...updateStateRef.current, progress });
+        }
+      } catch {
+        stopProgressPolling();
+      }
+    }, 500);
+
+    try {
+      const apkPath = await OutageAlarm.downloadUpdateApk(
+        info.apkUrl,
+        info.latestVersion,
+        info.apkSha256 ?? '',
+      );
+      stopProgressPolling();
+      applyUpdateState({ status: 'ready', progress: 100, apkPath, error: null });
+      if (mountedRef.current && promptedUpdateVersionRef.current !== info.latestVersion) {
+        promptedUpdateVersionRef.current = info.latestVersion;
+        Alert.alert(
+          'Update ready',
+          `SolarGuard v${info.latestVersion} has been downloaded and verified. Install it now?`,
+          [
+            { text: 'Later', style: 'cancel' },
+            { text: 'Install now', onPress: () => launchInstaller(apkPath) },
+          ],
+        );
+      }
+    } catch (err: unknown) {
+      stopProgressPolling();
+      const msg = err instanceof Error ? err.message : 'Download failed';
+      updateDownloadVersionRef.current = null;
+      applyUpdateState({ status: 'error', progress: 0, apkPath: null, error: msg });
+    }
+  }, [applyUpdateState, launchInstaller, stopProgressPolling]);
+
+  const runUpdateCheck = useCallback(async () => {
+    lastUpdateCheckRef.current = Date.now();
+    try {
+      const info = await checkForUpdates();
+      if (!info || !mountedRef.current) return;
+      updateInfoRef.current = info;
+      setUpdateInfo(info);
+      if (!info.updateAvailable) {
+        if (Platform.OS === 'android') {
+          try { OutageAlarm.clearUpdateCache(); } catch {}
+        }
+        updateDownloadVersionRef.current = null;
+        applyUpdateState(INITIAL_UPDATE_STATE);
+        return;
+      }
+      if (Platform.OS === 'android' && info.apkUrl) {
+        downloadAndPromptUpdate(info).catch(() => {});
+      }
+    } catch {
+      // Update checks are best-effort.
+    }
+  }, [applyUpdateState, downloadAndPromptUpdate]);
+
+  const installUpdate = useCallback(() => {
+    const info = updateInfoRef.current;
+    const state = updateStateRef.current;
+    if (!info?.updateAvailable) return;
+    if (state.status === 'ready' && state.apkPath) {
+      launchInstaller(state.apkPath);
+      return;
+    }
+    if (state.status === 'downloading') return;
+    if (Platform.OS === 'android' && info.apkUrl) {
+      if (state.status === 'error' && /development or release build/i.test(state.error ?? '')) {
+        Linking.openURL(info.releaseUrl).catch(() => {});
+        return;
+      }
+      downloadAndPromptUpdate(info).catch(() => {});
+      return;
+    }
+    Linking.openURL(info.releaseUrl).catch(() => {});
+  }, [downloadAndPromptUpdate, launchInstaller]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopProgressPolling();
+    };
+  }, [stopProgressPolling]);
 
   // ─── Load initial state (Auth & Settings) ──────────────────────────────────
 
@@ -123,8 +310,8 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
           console.warn('[AppContext] Failed to register notification channels:', err);
         });
         
-        // Check for updates on startup
-        checkForUpdates().then(setUpdateInfo).catch(() => {});
+        // Check for updates on startup (and auto-download verified APK on Android)
+        runUpdateCheck().catch(() => {});
       } catch (err) {
         console.warn('[AppContext] Startup load failed:', err);
       } finally {
@@ -208,6 +395,14 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
     const sync = (state: typeof RNAppState.currentState) => {
       stopTimer();
       if (state === 'active') {
+        // Resume pending install right after user grants "Allow from this source".
+        const pendingApk = awaitingInstallPermissionRef.current;
+        if (pendingApk && Platform.OS === 'android' && OutageAlarm.canInstallPackages()) {
+          awaitingInstallPermissionRef.current = null;
+          launchInstaller(pendingApk);
+        } else if (Date.now() - lastUpdateCheckRef.current > UPDATE_CHECK_INTERVAL_MS) {
+          runUpdateCheck().catch(() => {});
+        }
         // Fence state may have changed via headless task while backgrounded.
         GeofenceStore.getState().then(setGeofenceState).catch(() => {});
         if (isLoggedIn && systemId) {
@@ -229,7 +424,7 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
     const sub = RNAppState.addEventListener('change', sync);
     sync(RNAppState.currentState);
     return () => { stopTimer(); sub.remove(); };
-  }, [isLoggedIn, systemId, refreshTelemetry]);
+  }, [isLoggedIn, systemId, refreshTelemetry, launchInstaller, runUpdateCheck]);
 
   // ─── Monitoring Mode Router (foreground service + geofence) ────────────────
   // 'always': FGS runs unconditionally (legacy behavior).
@@ -428,6 +623,8 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
         geofenceState,
         reloadGeofenceState,
         updateInfo,
+        updateState,
+        installUpdate,
       }}
     >
       {children}

@@ -117,5 +117,38 @@ class OutageAlarmModule : Module() {
         ""
       }
     }
+
+    Function("canInstallPackages") {
+      val context = appContext.reactContext
+      if (context != null) AppUpdater.canInstallPackages(context) else false
+    }
+
+    Function("openInstallPermissionSettings") {
+      appContext.reactContext?.let { context ->
+        AppUpdater.openInstallPermissionSettings(context)
+      }
+    }
+
+    Function("getUpdateDownloadProgress") {
+      AppUpdater.getProgress()
+    }
+
+    Function("clearUpdateCache") {
+      appContext.reactContext?.let { context ->
+        AppUpdater.clearCache(context)
+      }
+    }
+
+    AsyncFunction("downloadUpdateApk") { url: String, version: String, expectedSha256: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("React context is unavailable.")
+      AppUpdater.downloadApk(context, url, version, expectedSha256)
+    }
+
+    Function("installUpdateApk") { apkPath: String ->
+      val context = appContext.reactContext
+        ?: throw IllegalStateException("React context is unavailable.")
+      AppUpdater.installApk(context, apkPath)
+    }
   }
 }

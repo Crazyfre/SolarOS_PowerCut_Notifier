@@ -49,15 +49,20 @@ function hookScheduler() {
     dispose() { disposed = true; for (const cell of cells) cell.cleanup?.(); } };
 }
 
-function contextEnvironment({ startupGate, initialSettings, inside = null } = {}) {
-  const hooks = hookScheduler(), disk = storage(), requests = [], detections = [], listeners = new Set();
+function contextEnvironment({ startupGate, initialSettings, inside = null, updateInfo = null, alarmOverrides = {} } = {}) {
+  const hooks = hookScheduler(), disk = storage(), requests = [], detections = [], listeners = new Set(), alerts = [];
   if (initialSettings) disk.data.set('solarguard_settings', JSON.stringify(initialSettings));
   let sid = 'A', version = 0, stops = 0;
   let fetch = async (systemId) => ({ systemId, gridRelayStatus: 'on', batterySoc: 80 });
   const mocks = {
     react: hooks.react,
-    'react-native': { AppState: { currentState: 'background',
-      addEventListener: (_kind, listener) => { listeners.add(listener); return { remove: () => listeners.delete(listener) }; } } },
+    'react-native': {
+      Platform: { OS: 'android', Version: 36 },
+      Alert: { alert: (...args) => { alerts.push(args); } },
+      Linking: { openURL: async () => {} },
+      AppState: { currentState: 'background',
+        addEventListener: (_kind, listener) => { listeners.add(listener); return { remove: () => listeners.delete(listener) }; } },
+    },
     '@react-native-async-storage/async-storage': disk,
     [path.join(root, 'src/storage/secureStore')]: { Store: {
       getAccessToken: async () => { if (startupGate) await startupGate; return 'access'; },
@@ -68,7 +73,16 @@ function contextEnvironment({ startupGate, initialSettings, inside = null } = {}
     } },
     [path.join(root, 'src/api/solar')]: { fetchTelemetry: (systemId) => { requests.push(systemId); return fetch(systemId); } },
     [path.join(root, 'src/services/stateDetector')]: { detectAndAlert: async (...args) => { detections.push(args); }, loadOutageHistory: async () => [] },
-    [path.join(root, 'src/services/updateChecker')]: { checkForUpdates: async () => null },
+    [path.join(root, 'src/services/updateChecker')]: { checkForUpdates: async () => updateInfo },
+    [path.join(root, 'modules/outage-alarm')]: { __esModule: true, default: {
+      canInstallPackages: () => true,
+      openInstallPermissionSettings: () => {},
+      getUpdateDownloadProgress: () => 50,
+      clearUpdateCache: () => {},
+      downloadUpdateApk: async () => '/cache/updates/SolarGuard-3.2.0.apk',
+      installUpdateApk: () => 'STARTED',
+      ...alarmOverrides,
+    } },
     [path.join(root, 'src/services/notifications')]: { registerNotificationChannels: async () => {} },
     [path.join(root, 'src/services/foregroundService')]: { ForegroundServiceManager: {
       stopService: async () => { stops++; }, startService: async () => {}, reportTelemetry: () => {},
@@ -82,7 +96,7 @@ function contextEnvironment({ startupGate, initialSettings, inside = null } = {}
   };
   const load = createLoader(mocks);
   hooks.mount(load('src/context/AppContext.tsx').AppContextProvider);
-  return { ...hooks, requests, detections, disk, stops: () => stops, sid: () => sid,
+  return { ...hooks, requests, detections, alerts, disk, stops: () => stops, sid: () => sid,
     fetch: (fn) => { fetch = fn; }, active: () => { for (const listener of listeners) listener('active'); },
     settings: load('src/storage/settingsStore.ts').DEFAULT_SETTINGS };
 }
@@ -164,5 +178,49 @@ test('permission fallback does not let a stale outside flag suppress foreground 
     await tick();
     await env.value().refreshTelemetry();
     assert.equal(env.detections[0][2].remote, false);
+  } finally { env.dispose(); }
+});
+
+test('available APK update downloads automatically, prompts user, and resumes after install permission grant', async () => {
+  let canInstall = false;
+  const installs = [];
+  const downloads = [];
+  const env = contextEnvironment({
+    updateInfo: {
+      updateAvailable: true,
+      currentVersion: '3.1.7',
+      latestVersion: '3.2.0',
+      releaseUrl: 'https://github.com/Crazyfre/SolarOS_PowerCut_Notifier/releases/tag/release-v3.2.0',
+      apkUrl: 'https://github.com/Crazyfre/SolarOS_PowerCut_Notifier/releases/download/release-v3.2.0/app-release.apk',
+      apkSha256: 'a'.repeat(64),
+    },
+    alarmOverrides: {
+      canInstallPackages: () => canInstall,
+      downloadUpdateApk: async (...args) => { downloads.push(args); return '/cache/updates/SolarGuard-3.2.0.apk'; },
+      installUpdateApk: (apkPath) => {
+        installs.push(apkPath);
+        return canInstall ? 'STARTED' : 'PERMISSION_REQUIRED';
+      },
+    },
+  });
+  try {
+    await tick();
+    await tick();
+    assert.equal(downloads.length, 1);
+    assert.equal(env.value().updateState.status, 'ready');
+    assert.equal(env.alerts.length, 1);
+    assert.equal(env.alerts[0][0], 'Update ready');
+    // User taps "Install now" before unknown-sources permission is enabled.
+    const installButton = env.alerts[0][2].find((b) => b.text === 'Install now');
+    installButton.onPress();
+    assert.equal(installs.length, 1);
+    assert.equal(env.alerts.length, 2);
+    assert.equal(env.alerts[1][0], 'Allow app updates');
+    // Returning to app after granting permission automatically resumes install.
+    canInstall = true;
+    env.active();
+    await tick();
+    assert.equal(installs.length, 2);
+    assert.equal(installs[1], '/cache/updates/SolarGuard-3.2.0.apk');
   } finally { env.dispose(); }
 });

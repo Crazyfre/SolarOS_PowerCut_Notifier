@@ -16,7 +16,6 @@ import {
   RefreshControl,
   Pressable,
   ActivityIndicator,
-  Linking,
   AppState,
 } from 'react-native';
 import Animated, {
@@ -157,7 +156,7 @@ const OngoingElapsed = memo(function OngoingElapsed({ outageStart }: { outageSta
 });
 
 export function DashboardScreen() {
-  const { telemetry, isFetching, fetchError, refreshTelemetry, lastFetchTime, updateInfo, settings, logout } = useApp();
+  const { telemetry, isFetching, fetchError, refreshTelemetry, lastFetchTime, updateInfo, updateState, installUpdate, settings, logout } = useApp();
   const { colors, shadows } = useTheme();
   const insets = useSafeAreaInsets();
   const [outageStart, setOutageStart] = useState<number | null>(null);
@@ -304,11 +303,37 @@ export function DashboardScreen() {
       };
     }
     if (updateInfo?.updateAvailable) {
+      if (updateState.status === 'downloading') {
+        return {
+          variant: 'info',
+          title: 'Downloading update',
+          subtitle: `Version ${updateInfo.latestVersion} · ${updateState.progress}%`,
+        };
+      }
+      if (updateState.status === 'ready') {
+        return {
+          variant: 'info',
+          infoTone: 'brand',
+          title: 'Update ready to install',
+          subtitle: `Version ${updateInfo.latestVersion} downloaded and verified.`,
+          actions: [{ label: 'Install', onPress: installUpdate }],
+          onPress: installUpdate,
+        };
+      }
+      if (updateState.status === 'error') {
+        return {
+          variant: 'info',
+          title: 'Update available',
+          subtitle: `Version ${updateInfo.latestVersion} download failed. Tap to retry.`,
+          actions: [{ label: 'Retry', onPress: installUpdate }],
+          onPress: installUpdate,
+        };
+      }
       return {
         variant: 'info',
         title: 'Update available',
         subtitle: `Version ${updateInfo.latestVersion} is ready to install.`,
-        onPress: () => Linking.openURL(updateInfo.releaseUrl).catch(() => {}),
+        onPress: installUpdate,
       };
     }
     if (isRunningInExpoGo()) {
