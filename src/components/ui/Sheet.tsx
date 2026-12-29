@@ -1,5 +1,5 @@
-// Sheet — bottom sheet for the station picker.
-// surface3 background, top-corner radius, drag handle, scrim overlay.
+// Sheet — elevated bottom sheet for station picker and settings pickers.
+// Preserves Modal + View + FlatList structure verified by UI navigation tests.
 
 import React from 'react';
 import { Modal, View, Text, StyleSheet, FlatList, TouchableOpacity } from 'react-native';
@@ -21,24 +21,25 @@ function SheetRow({ title, subtitle, icon, selected, onPress }: SheetRowProps) {
   return (
     <TouchableOpacity
       onPress={onPress}
+      activeOpacity={0.8}
       accessibilityLabel={`Select ${title}`}
       accessibilityRole="button"
       style={[
         styles.row,
         {
-          backgroundColor: selected ? colors.infoFill : 'transparent',
-          borderColor: selected ? colors.infoBorder : colors.border,
+          backgroundColor: selected ? colors.brandFill : colors.surface2,
+          borderColor: selected ? colors.brandBorder : colors.border,
         },
       ]}
     >
-      {icon}
+      {icon ? <View style={[styles.iconBadge, { backgroundColor: colors.surface1 }]}>{icon}</View> : null}
       <View style={styles.rowText}>
         <Text style={[styles.rowTitle, { color: colors.textPrimary }]}>{title}</Text>
         {subtitle ? (
           <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
         ) : null}
       </View>
-      {selected ? <View style={[styles.checkDot, { backgroundColor: colors.info }]} /> : null}
+      {selected ? <View style={[styles.checkDot, { backgroundColor: colors.brand }]} /> : null}
     </TouchableOpacity>
   );
 }
@@ -57,7 +58,14 @@ export function Sheet({ visible, title, subtitle, onClose, children, rows }: She
   const insets = useSafeAreaInsets();
 
   return (
-    <Modal transparent statusBarTranslucent navigationBarTranslucent animationType="slide" visible={visible} onRequestClose={onClose}>
+    <Modal
+      transparent
+      statusBarTranslucent
+      navigationBarTranslucent
+      animationType="slide"
+      visible={visible}
+      onRequestClose={onClose}
+    >
       <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <TouchableOpacity style={StyleSheet.absoluteFill} onPress={onClose} accessibilityLabel="Close" />
         <View
@@ -97,17 +105,17 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    borderTopLeftRadius: BorderRadius['2xl'],
-    borderTopRightRadius: BorderRadius['2xl'],
+    borderTopLeftRadius: BorderRadius.stage,
+    borderTopRightRadius: BorderRadius.stage,
     borderWidth: 1,
     borderBottomWidth: 0,
     padding: Spacing.xl,
     paddingBottom: Spacing['2xl'],
-    maxHeight: '70%',
+    maxHeight: '75%',
   },
   handle: {
     alignSelf: 'center',
-    width: 40,
+    width: 38,
     height: 4,
     borderRadius: 2,
     marginBottom: Spacing.lg,
@@ -115,6 +123,7 @@ const styles = StyleSheet.create({
   title: {
     fontFamily: Typography.fontFamily.displayBold,
     fontSize: Typography.fontSize.xl,
+    letterSpacing: -0.4,
   },
   subtitle: {
     fontFamily: Typography.fontFamily.regular,
@@ -132,7 +141,14 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: BorderRadius.lg,
     padding: Spacing.md,
-    minHeight: 56,
+    minHeight: 58,
+  },
+  iconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   rowText: {
     flex: 1,

@@ -1,97 +1,97 @@
-// SolarGuard Design System — Dark palette ("The Monitoring Instrument")
-//
-// Color roles (strict):
-//   brand/amber — interactive identity + solar production. Never a status.
-//   success     — grid connected, export, healthy, confirmations
-//   warning     — degraded states (running on battery, low sun)
-//   danger      — alarm-grade only: power cut, battery critical, auth required
-//   info/blue   — charging/data/informational
-//   discharge/rose — battery discharging
-//
-// Status hues come in four variants: base (fills/icons), Text (small text on
-// dark — one step lighter), Fill (12% tinted surface), Border (tinted hairline).
-// This replaces the old `color + '44'` string-concat pattern.
+// SolarGuard Design System — Twilight palette ("Luminous Dark")
+// Deep twilight slate with layered glass surfaces, crisp specular hairlines,
+// and warm Helios gold accents.
 
 import type { ThemeColors, ThemeMotion, ThemeShadows } from './types';
 
 const colors: ThemeColors = {
-  // Elevation ramp — deep desaturated navy, cool and low-glare
-  background: '#0B0F1A',
-  surface1: '#121829',
-  surface2: '#1A2337',
-  surface3: '#232E48',
+  // Elevation ramp — deep twilight slate, lifted with luminous contrast
+  background: '#0E1420',
+  surface1: '#161F30',
+  surface2: '#1F2B42',
+  surface3: '#263450',
 
-  border: 'rgba(255, 255, 255, 0.08)',
-  borderStrong: 'rgba(255, 255, 255, 0.14)',
-  divider: 'rgba(255, 255, 255, 0.06)',
+  border: 'rgba(255, 255, 255, 0.09)',
+  borderStrong: 'rgba(255, 255, 255, 0.16)',
+  divider: 'rgba(255, 255, 255, 0.07)',
 
-  textPrimary: '#F2F5FA',
-  textSecondary: '#9AA7BD',
-  textDisabled: '#5D6B84',
-  textInverse: '#10141F',
+  textPrimary: '#F3F6FB',
+  textSecondary: '#94A3BC',
+  textDisabled: '#5E6E8A',
+  textInverse: '#0E1420',
 
-  // Brand / solar
-  brand: '#F5A623',
-  brandBright: '#FCC24D',
-  brandDim: '#B27A1D',
+  // Brand / Helios Gold
+  brand: '#F7B033',
+  brandBright: '#FFD06B',
+  brandDim: '#B87C16',
+  brandFill: 'rgba(247, 176, 51, 0.14)',
+  brandBorder: 'rgba(247, 176, 51, 0.34)',
 
-  // Success — grid OK
-  success: '#22C07E',
-  successText: '#4AD79B',
-  successFill: 'rgba(34, 192, 126, 0.12)',
-  successBorder: 'rgba(34, 192, 126, 0.35)',
+  // Success — Photovoltaic Emerald
+  success: '#2BD48F',
+  successText: '#55E4A9',
+  successFill: 'rgba(43, 212, 143, 0.12)',
+  successBorder: 'rgba(43, 212, 143, 0.34)',
 
-  // Warning — degraded, not alarming (deliberately split from brand amber)
-  warning: '#F08A3C',
-  warningText: '#F5A564',
-  warningFill: 'rgba(240, 138, 60, 0.12)',
-  warningBorder: 'rgba(240, 138, 60, 0.35)',
+  // Warning — Lantern Ochre
+  warning: '#F59442',
+  warningText: '#FFB06C',
+  warningFill: 'rgba(245, 148, 66, 0.13)',
+  warningBorder: 'rgba(245, 148, 66, 0.36)',
 
-  // Danger — alarm grade
-  danger: '#E5484D',
-  dangerText: '#F26D70',
-  dangerFill: 'rgba(229, 72, 77, 0.13)',
-  dangerBorder: 'rgba(229, 72, 77, 0.40)',
+  // Danger — Beacon Crimson
+  danger: '#F05252',
+  dangerText: '#FF7A7A',
+  dangerFill: 'rgba(240, 82, 82, 0.14)',
+  dangerBorder: 'rgba(240, 82, 82, 0.40)',
 
-  // Info — charging / data
-  info: '#4C8DFF',
-  infoText: '#77A9FF',
-  infoFill: 'rgba(76, 141, 255, 0.12)',
-  infoBorder: 'rgba(76, 141, 255, 0.35)',
+  // Info — Cobalt Current
+  info: '#5B9BFF',
+  infoText: '#84B5FF',
+  infoFill: 'rgba(91, 155, 255, 0.13)',
+  infoBorder: 'rgba(91, 155, 255, 0.35)',
 
   // Energy flow
-  charge: '#4C8DFF',
-  chargeText: '#77A9FF',
-  discharge: '#E5588D',
-  dischargeText: '#EF7CA5',
+  charge: '#5B9BFF',
+  chargeText: '#84B5FF',
+  discharge: '#F06B9B',
+  dischargeText: '#F892B7',
 
-  glassFill: 'rgba(255, 255, 255, 0.05)',
-  overlay: 'rgba(5, 8, 15, 0.72)',
+  glassFill: 'rgba(255, 255, 255, 0.06)',
+  overlay: 'rgba(5, 8, 16, 0.72)',
+  tabBarBg: 'rgba(22, 31, 48, 0.95)',
+  tabBarBorder: 'rgba(255, 255, 255, 0.10)',
+  tabBarActivePill: 'rgba(247, 176, 51, 0.16)',
+
+  // Horizon aura tones
+  auraSolar: '#F7B033',
+  auraGrid: '#2BD48F',
+  auraBattery: '#F59442',
+  auraCritical: '#F05252',
 };
 
 export const motion: ThemeMotion = {
   durationFast: 150,
-  durationBase: 250,
-  durationSlow: 400,
-  breatheDuration: 2000,
+  durationBase: 240,
+  durationSlow: 380,
+  breatheDuration: 2200,
   breatheScale: 1.06,
-  flowSpeed: 45,
+  flowSpeed: 52,
 };
 
 export const shadows: ThemeShadows = {
-  // Barely-there resting elevation for surface1 cards
   card: {
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
     elevation: 3,
   },
   raised: {
     shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.32,
+    shadowRadius: 16,
     elevation: 6,
   },
   sheet: {
@@ -101,13 +101,18 @@ export const shadows: ThemeShadows = {
     shadowRadius: 24,
     elevation: 16,
   },
-  // Glow is reserved for energized states only: active flow wires,
-  // LIVE indicators, alarm banners. Never static decoration.
+  tabBar: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.40,
+    shadowRadius: 22,
+    elevation: 12,
+  },
   glow: (color: string) => ({
     shadowColor: color,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
+    shadowOpacity: 0.38,
+    shadowRadius: 14,
     elevation: 8,
   }),
 };

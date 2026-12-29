@@ -2,7 +2,7 @@ import { NativeModules, Platform } from 'react-native';
 import type notifeeApi from '@notifee/react-native';
 
 type MonitoringApi = Pick<typeof notifeeApi,
-  'registerForegroundService' | 'createChannel' | 'requestPermission' | 'displayNotification' | 'stopForegroundService'>;
+  'registerForegroundService' | 'onBackgroundEvent' | 'createChannel' | 'requestPermission' | 'displayNotification' | 'stopForegroundService'>;
 
 // Importing Notifee itself throws when its native module is absent (Expo Go,
 // web, or an older dev build). Keep the rest of the app usable in that case.
@@ -15,6 +15,7 @@ const unavailable = async (): Promise<never> => {
 };
 const notifee: MonitoringApi = native?.default ?? {
   registerForegroundService: () => {},
+  onBackgroundEvent: () => {},
   createChannel: unavailable,
   requestPermission: unavailable,
   displayNotification: unavailable,

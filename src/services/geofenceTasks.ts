@@ -7,16 +7,41 @@ import { SettingsStore } from '../storage/settingsStore';
 import { GeofenceStore } from '../storage/geofenceStore';
 import { detectAndAlert } from './stateDetector';
 import { ForegroundServiceManager } from './foregroundService';
-import { GEOFENCE_TASK, GEOFENCE_REMOTE_POLL_TASK } from './remotePolling';
+import {
+  GEOFENCE_TASK,
+  GEOFENCE_REMOTE_POLL_TASK,
+  armRemotePolling,
+  disarmRemotePolling,
+} from './remotePolling';
 import { isDataSyncBudgetEnforced, DataSyncBudgetStore } from '../storage/dataSyncBudgetStore';
 
 export { GEOFENCE_TASK };
 
 /**
+ * Notify the user when Android rejects starting the location foreground service
+ * from a background geofence ENTER wake, so they are never silently unprotected.
+ */
+async function notifyResumeMonitoring(): Promise<void> {
+  try {
+    // Lazy-loaded so headless unit tests without expo-notifications keep working.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Notifications = require('expo-notifications') as typeof import('expo-notifications');
+    await Notifications.scheduleNotificationAsync({
+      content: {
+        title: 'Back in home zone — tap to resume',
+        body: 'Android paused background monitoring. Open SolarGuard to re-arm outage sirens.',
+        data: { type: 'RESUME_MONITORING' },
+        sound: true,
+      },
+      trigger: { channelId: 'solarguard' },
+    });
+  } catch (err) {
+    console.warn('[GeofenceTask] Could not post resume notification:', err);
+  }
+}
+
+/**
  * Run one telemetry poll + detection with the fence context applied.
- * Shared by the FGS loop, the headless geofence task and the background-fetch
- * remote poll. In remote mode (outside zone) detection still runs — only the
- * audible siren is suppressed (see notifications.getNotificationRouting).
  */
 export async function pollOnce(remote: boolean): Promise<void> {
   const systemId = await Store.getSystemId();
@@ -31,56 +56,51 @@ export async function pollOnce(remote: boolean): Promise<void> {
 
 /**
  * Determine whether a background-fetch run should perform a remote poll.
- * Admits two cases:
- *  1. Geofenced mode + device outside (or unknown) zone — the normal
- *     away-from-home remote monitoring path.
- *  2. Any dataSync-typed run (always mode, incl. the geofenced-without-zone
- *     and fence-arm-failure fallbacks) on Android 15+ whose 24h dataSync FGS
- *     budget is spent — detection continues at remote cadence
- *     (notification-only alarms) until the window rolls and the user
- *     re-opens the app.
- * Exported for diagnostics and testing.
+ * Admits:
+ *  1. Geofenced mode + outside home zone ONLY when `remotePollingEnabled !== false`
+ *     ("Polling always on" — keeps silent notifications active while away; when OFF,
+ *     everything pauses until Android wakes the app on ENTER).
+ *  2. Geofenced mode + inside/unknown zone when the local FGS isn't running
+ *     (safety net for blocked background FGS starts).
+ *  3. Android 15+ dataSync budget exhaustion in 'always' mode.
  */
 export async function shouldRemotePoll(): Promise<boolean> {
   const settings = await SettingsStore.loadSettings();
 
-  if (settings.monitoringMode === 'geofenced') {
-    if (settings.homeZone) {
-      const state = await GeofenceStore.getState();
-      if (state.inside !== true || !ForegroundServiceManager.isServiceRunning()) return true;
+  if (settings.monitoringMode === 'geofenced' && settings.homeZone) {
+    const state = await GeofenceStore.getState();
+    if (state.inside === false) {
+      return settings.remotePollingEnabled !== false;
+    }
+    if (state.inside !== true || !ForegroundServiceManager.isServiceRunning()) {
+      return true;
     }
   }
 
-  // 'always' mode (and its dataSync-typed fallback shapes): only when the OS
-  // budget applies AND we've flagged degradation. The exhausted flag is set
-  // by the FGS loop right before it stops itself — see the dataSync guard in
-  // foregroundService.
   if (!isDataSyncBudgetEnforced()) return false;
   const budget = await DataSyncBudgetStore.getState();
   return budget.exhausted === true;
 }
 
 /**
- * Shared ENTER/EXIT transition handler. Called by:
- *  - the real headless geofence task (Play Services fence events), and
- *  - the Developer Options geofence simulator (same code path, so tests
- *    exercise exactly what production runs).
- * Records transition latency: task entry -> monitoring FGS started.
+ * Shared ENTER/EXIT transition handler called by both Play Services headless
+ * geofence events and the Developer Options geofence simulator.
  */
 export async function handleGeofenceTransition(isEnter: boolean): Promise<void> {
   const settings = await SettingsStore.loadSettings();
-  // Ignore late deliveries from a fence that was removed or a signed-out account.
   if (settings.monitoringMode !== 'geofenced' || !settings.homeZone || !(await Store.getSystemId())) return;
   const transitionStart = Date.now();
+  const keepRemotePolling = settings.remotePollingEnabled !== false;
 
   if (isEnter) {
     await GeofenceStore.setState({ inside: true, lastTransitionAt: transitionStart });
     await GeofenceStore.recordEvent({ kind: 'ENTER', at: transitionStart });
     await GeofenceStore.stampBootMarker();
 
-    // Waking into the zone: start the monitoring FGS (siren-capable).
-    // If Android refuses the background FGS start, the poll loop's next
-    // in-app run or the user opening the app recovers it.
+    if (keepRemotePolling) {
+      await armRemotePolling().catch(() => {});
+    }
+
     try {
       await ForegroundServiceManager.startService('geofence-enter');
       const latency = Date.now() - transitionStart;
@@ -88,39 +108,44 @@ export async function handleGeofenceTransition(isEnter: boolean): Promise<void> 
       console.log(`[GeofenceTask] ENTER -> monitoring service started (${latency}ms).`);
     } catch (err) {
       console.warn('[GeofenceTask] ENTER -> FGS start failed:', err);
+      // Safety net: keep remote checks alive (if allowed) and tell the user
+      // immediately instead of silently leaving sirens disarmed.
+      if (keepRemotePolling) {
+        await armRemotePolling().catch(() => {});
+      }
+      await notifyResumeMonitoring();
     }
   } else {
     await GeofenceStore.setState({ inside: false, lastTransitionAt: transitionStart });
     await GeofenceStore.recordEvent({ kind: 'EXIT', at: transitionStart });
     await GeofenceStore.stampBootMarker();
 
-    // Stop before waiting for HTTP: a headless execution deadline or offline
-    // API must never leave the local monitoring service running outside.
+    // Always stop the local monitoring service first (before any HTTP or deadline).
     await ForegroundServiceManager.stopService().catch((err) => {
       console.warn('[GeofenceTask] EXIT -> FGS stop failed:', err);
     });
 
-    // Run a final remote poll to update the transition baseline.
-    try {
-      await pollOnce(true);
-    } catch (err) {
-      console.warn('[GeofenceTask] EXIT -> final poll failed:', err);
+    if (keepRemotePolling) {
+      // "Polling always on": ensure remote checks are armed and update baseline.
+      await armRemotePolling().catch(() => {});
+      try {
+        await pollOnce(true);
+      } catch (err) {
+        console.warn('[GeofenceTask] EXIT -> final poll failed:', err);
+      }
+    } else {
+      // Full pause outside home zone: disarm WorkManager until ENTER wakes us.
+      await disarmRemotePolling().catch(() => {});
     }
 
-    try {
-      const latency = Date.now() - transitionStart;
-      await GeofenceStore.recordTransitionLatency('EXIT', latency);
-      console.log(`[GeofenceTask] EXIT -> monitoring service stopped (${latency}ms).`);
-    } catch (err) {
-      console.warn('[GeofenceTask] EXIT -> FGS stop failed:', err);
-    }
+    const latency = Date.now() - transitionStart;
+    await GeofenceStore.recordTransitionLatency('EXIT', latency).catch(() => {});
+    console.log(
+      `[GeofenceTask] EXIT -> monitoring stopped (remotePolling=${keepRemotePolling}, ${latency}ms).`,
+    );
   }
 }
 
-/**
- * ENTER/EXIT headless task. Android spins up the process and TaskManager
- * boots a headless JS context to execute this — even when the app was killed.
- */
 async function geofenceTaskExecutor({
   data,
   error,
@@ -144,10 +169,9 @@ async function geofenceTaskExecutor({
   if (eventType !== LocationGeofencingEventType.Enter && eventType !== LocationGeofencingEventType.Exit) return;
 
   const isEnter = eventType === LocationGeofencingEventType.Enter;
-
   console.log(
     `[GeofenceTask] ${isEnter ? 'ENTER' : 'EXIT'} event at ${Date.now()}` +
-      (region ? ` (${region.identifier})` : '')
+      (region ? ` (${region.identifier})` : ''),
   );
 
   await handleGeofenceTransition(isEnter);
@@ -155,11 +179,6 @@ async function geofenceTaskExecutor({
 
 TaskManager.defineTask(GEOFENCE_TASK, geofenceTaskExecutor);
 
-/**
- * WorkManager-backed background task: periodic low-cadence telemetry check
- * while the device is outside the home zone (or dataSync budget is degraded).
- * Grid transitions are still detected; alarms degrade to notifications.
- */
 async function remotePollTaskExecutor(): Promise<BackgroundTask.BackgroundTaskResult> {
   if (!(await shouldRemotePoll())) {
     return BackgroundTask.BackgroundTaskResult.Success;

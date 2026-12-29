@@ -29,6 +29,7 @@ function swipeEnvironment() {
     '@react-navigation/native': { useNavigation: () => navigation, useIsFocused: () => focused },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ left: 0, right: 0, top: 24, bottom: 24 }) },
     'react-native-gesture-handler': { Gesture: { Pan: () => gesture }, GestureDetector: 'GestureDetector' },
+    [path.join(root, 'src/navigation/TabPagerContext')]: { useInsideTabPager: () => false },
   });
   load('src/components/TabSwipeRegion.tsx').TabSwipeRegion({ children: null });
   return { config, jumps, state: () => state, current: () => state.routes[state.index].name,
@@ -190,12 +191,13 @@ test('completed outage cards open and close their previously unreachable details
     'react-native': { View: 'View', Text: 'Text', FlatList: 'FlatList', TouchableOpacity: 'TouchableOpacity',
       StyleSheet: { create: (styles) => styles }, Animated: { Value: AnimatedValue }, Easing: {} },
     '@react-navigation/native': { useFocusEffect: () => {} },
+    'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 24, bottom: 48, left: 0, right: 0 }) },
     'react-native-svg': { __esModule: true, default: 'Svg', Line: 'Line', Circle: 'Circle', Rect: 'Rect' },
     [path.join(root, 'src/components/TabSwipeRegion')]: { TabSwipeRegion: 'TabSwipeRegion' },
     [path.join(root, 'src/context/AppContext')]: { useApp: () => ({ outageHistory: [row], reloadHistory: () => {}, settings: {} }) },
     [path.join(root, 'src/theme')]: { useTheme: () => ({ colors: {} }), withAlpha: () => '',
-      Typography: { fontFamily: {}, fontSize: {} }, Spacing: {}, PAGE_GUTTER: 24 },
-    [path.join(root, 'src/components/ui')]: Object.fromEntries(['ScreenHeader', 'HeaderAction', 'Card', 'Badge', 'SectionHeader'].map((name) => [name, name])),
+      Typography: { fontFamily: {}, fontSize: {} }, Spacing: {}, BorderRadius: {}, PAGE_GUTTER: 20 },
+    [path.join(root, 'src/components/ui')]: Object.fromEntries(['ScreenHeader', 'HeaderAction', 'Card', 'Badge', 'SectionHeader', 'HorizonAura'].map((name) => [name, name])),
     [path.join(root, 'src/components/icons')]: Object.fromEntries(['TriangleAlert', 'CircleCheckBig', 'BatteryMedium', 'BatteryLow', 'Clock3', 'Timer', 'RefreshCcw', 'ChevronDown'].map((name) => [name, name])),
   });
   const screen = load('src/screens/HistoryScreen.tsx').HistoryScreen();

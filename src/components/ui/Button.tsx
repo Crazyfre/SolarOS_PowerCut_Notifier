@@ -1,21 +1,25 @@
-// Button — the app's single button implementation.
-// Variants: primary (solid brand, no glow), secondary (surface2 + border),
-// ghost (transparent), danger (solid red — destructive confirmations).
-// 44px minimum touch target. Pressed = white overlay 150ms via TouchableOpacity
-// activeOpacity; loading swaps content for an inline spinner.
+// Button — tactile Reanimated spring button with haptic feedback.
+// Variants: primary (solid Helios gold), secondary (recessed surface),
+// ghost (clean bordered/transparent), danger (alarm red).
 
 import React from 'react';
 import {
-  TouchableOpacity,
+  Pressable,
   Text,
   StyleSheet,
   View,
   ActivityIndicator,
   StyleProp,
   ViewStyle,
-  TextStyle,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useTheme, Typography, Spacing, BorderRadius } from '../../theme';
+import { haptics } from '../../utils/haptics';
 
 interface ButtonProps {
   label: string;
@@ -23,6 +27,8 @@ interface ButtonProps {
   variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
   icon?: React.ReactNode;
   loading?: boolean;
+  /** Optional status label shown next to spinner when loading */
+  loadingLabel?: string;
   disabled?: boolean;
   full?: boolean;
   size?: 'md' | 'sm';
@@ -31,12 +37,15 @@ interface ButtonProps {
   accessibilityLabel?: string;
 }
 
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
 export function Button({
   label,
   onPress,
   variant = 'primary',
   icon,
   loading = false,
+  loadingLabel,
   disabled = false,
   full = false,
   size = 'md',
@@ -44,7 +53,9 @@ export function Button({
   testID,
   accessibilityLabel,
 }: ButtonProps) {
-  const { colors, motion } = useTheme();
+  const { colors, shadows } = useTheme();
+  const reducedMotion = useReducedMotion();
+  const scale = useSharedValue(1);
 
   const isSolid = variant === 'primary' || variant === 'danger';
   const fillColor =
@@ -54,7 +65,7 @@ export function Button({
     variant === 'secondary'
       ? { backgroundColor: colors.surface2, borderColor: colors.border }
       : variant === 'ghost'
-        ? { borderColor: colors.borderStrong }
+        ? { backgroundColor: 'transparent', borderColor: colors.borderStrong }
         : { backgroundColor: fillColor };
 
   const textColor = isSolid
@@ -63,11 +74,32 @@ export function Button({
       ? colors.dangerText
       : colors.textPrimary;
 
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+
+  const handlePressIn = () => {
+    if (reducedMotion || disabled || loading) return;
+    scale.value = withSpring(0.97, { damping: 18, stiffness: 360 });
+  };
+
+  const handlePressOut = () => {
+    if (reducedMotion) return;
+    scale.value = withSpring(1, { damping: 18, stiffness: 340 });
+  };
+
+  const handlePress = () => {
+    if (variant === 'danger') haptics.warning();
+    else haptics.light();
+    onPress();
+  };
+
   return (
-    <TouchableOpacity
-      onPress={onPress}
+    <AnimatedPressable
+      onPress={handlePress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
       disabled={disabled || loading}
-      activeOpacity={0.85}
       accessibilityLabel={accessibilityLabel ?? label}
       accessibilityRole="button"
       testID={testID}
@@ -76,13 +108,22 @@ export function Button({
         size === 'sm' && styles.sm,
         full && styles.full,
         bg,
+        isSolid && !disabled ? (shadows.card as object) : null,
         (variant === 'secondary' || variant === 'ghost') && styles.bordered,
-        (disabled || loading) && { opacity: 0.45 },
+        (disabled || loading) && { opacity: 0.55 },
+        animStyle,
         style,
       ]}
     >
       {loading ? (
-        <ActivityIndicator size="small" color={isSolid ? colors.textInverse : colors.brand} />
+        <View style={styles.row}>
+          <ActivityIndicator size="small" color={isSolid ? colors.textInverse : colors.brand} />
+          {loadingLabel ? (
+            <Text style={[styles.label, size === 'sm' && styles.labelSm, { color: textColor }]}>
+              {loadingLabel}
+            </Text>
+          ) : null}
+        </View>
       ) : (
         <View style={styles.row}>
           {icon}
@@ -97,20 +138,21 @@ export function Button({
           </Text>
         </View>
       )}
-    </TouchableOpacity>
+    </AnimatedPressable>
   );
 }
 
 const styles = StyleSheet.create({
   base: {
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: BorderRadius.lg,
     paddingHorizontal: Spacing.xl,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sm: {
-    minHeight: 36,
+    minHeight: 38,
+    borderRadius: BorderRadius.md,
     paddingHorizontal: Spacing.base,
   },
   full: {
@@ -127,7 +169,7 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: Typography.fontFamily.semiBold,
     fontSize: Typography.fontSize.base,
-    letterSpacing: 0.2,
+    letterSpacing: -0.1,
   },
   labelSm: {
     fontSize: Typography.fontSize.sm,

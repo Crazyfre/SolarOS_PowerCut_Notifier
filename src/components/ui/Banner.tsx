@@ -1,21 +1,26 @@
-// Banner — the single-slot status banner system.
-// Variants map 1:1 to the monitoring state machine:
-//   connected  — grid on (sub-state: exporting / importing / standby)
-//   battery     — grid off, SoC above warning threshold
-//   critical    — grid off, SoC at/below threshold (alarm treatment)
-//   error       — fetch/auth failures (action: sign in)
-//   info        — update available / Expo Go notice
-// Exactly one banner renders at a time, chosen by priority rank.
+// Banner — adaptive single-slot status strip / command banner.
+// When `variant === 'connected'` and no metrics/actions are attached, renders
+// as a whisper-quiet compact pill strip so the hero Power Flow stays prominent.
+// During battery/critical/error states, smoothly expands into a high-clarity
+// command banner with Reanimated flash & metrics.
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import {
   View,
   Text,
   StyleSheet,
-  TouchableOpacity,
-  Animated,
+  Pressable,
   ViewStyle,
 } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useTheme, ThemeColors, Typography, Spacing, BorderRadius } from '../../theme';
 import { StatusDot } from './StatusDot';
 import { Button } from './Button';
@@ -36,11 +41,11 @@ interface BannerProps {
   variant: BannerVariant;
   title: string;
   subtitle?: string;
-  /** mono-formatted metric row (elapsed time, SoC, backup estimate) */
+  /** Optional concise trailing pill text used in compact connected strip */
+  trailing?: string;
   metrics?: { label: string; value: React.ReactNode }[];
   actions?: BannerAction[];
   onPress?: () => void;
-  /** visual tone override for info (update=info, expogo=brand) */
   infoTone?: 'info' | 'brand';
   testID?: string;
 }
@@ -48,7 +53,7 @@ interface BannerProps {
 function variantColors(
   colors: ThemeColors,
   variant: BannerVariant,
-  infoTone: 'info' | 'brand'
+  infoTone: 'info' | 'brand',
 ) {
   switch (variant) {
     case 'connected':
@@ -61,7 +66,7 @@ function variantColors(
       return { fill: colors.dangerFill, border: colors.dangerBorder, tone: colors.danger, toneText: colors.dangerText };
     case 'info':
       return infoTone === 'brand'
-        ? { fill: 'rgba(245,166,35,0.10)', border: 'rgba(245,166,35,0.35)', tone: colors.brand, toneText: colors.brandBright }
+        ? { fill: colors.brandFill, border: colors.brandBorder, tone: colors.brand, toneText: colors.brandBright }
         : { fill: colors.infoFill, border: colors.infoBorder, tone: colors.info, toneText: colors.infoText };
   }
 }
@@ -70,32 +75,66 @@ export const Banner = React.memo(function Banner({
   variant,
   title,
   subtitle,
+  trailing,
   metrics,
   actions,
   onPress,
   infoTone = 'info',
   testID,
 }: BannerProps) {
-  const { colors, shadows, motion } = useTheme();
+  const { colors, shadows } = useTheme();
+  const reducedMotion = useReducedMotion();
   const v = variantColors(colors, variant, infoTone);
 
-  const flash = useRef(new Animated.Value(0)).current;
+  const flash = useSharedValue(0);
 
   useEffect(() => {
-    if (variant !== 'critical') {
-      flash.setValue(0);
+    cancelAnimation(flash);
+    if (variant !== 'critical' || reducedMotion) {
+      flash.value = 0;
       return;
     }
-    // Alarm flash: 4 cycles then steady — never loops forever
-    const seq: Animated.CompositeAnimation[] = [];
-    for (let i = 0; i < 4; i++) {
-      seq.push(Animated.timing(flash, { toValue: 1, duration: 150, useNativeDriver: true }));
-      seq.push(Animated.timing(flash, { toValue: 0, duration: 150, useNativeDriver: true }));
-    }
-    const anim = Animated.sequence(seq);
-    anim.start();
-    return () => anim.stop();
-  }, [variant, flash]);
+    flash.value = withRepeat(
+      withSequence(
+        withTiming(0.22, { duration: 160 }),
+        withTiming(0, { duration: 160 }),
+      ),
+      4,
+      false,
+    );
+  }, [variant, reducedMotion, flash]);
+
+  const flashStyle = useAnimatedStyle(() => ({
+    opacity: flash.value,
+  }));
+
+  const isCompactConnected =
+    variant === 'connected' && (!metrics || metrics.length === 0) && (!actions || actions.length === 0);
+
+  if (isCompactConnected) {
+    return (
+      <View
+        testID={testID}
+        accessibilityLabel={`${title}${subtitle ? `. ${subtitle}` : ''}`}
+        style={[
+          styles.compactStrip,
+          { backgroundColor: v.fill, borderColor: v.border },
+        ]}
+      >
+        <View style={styles.compactLeft}>
+          <StatusDot color={v.tone} mode="breathing" size={8} />
+          <Text style={[styles.compactTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+            {title}
+          </Text>
+        </View>
+        {trailing || subtitle ? (
+          <Text style={[styles.compactTrailing, { color: v.toneText }]} numberOfLines={1}>
+            {trailing ?? subtitle}
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
 
   const isAlarm = variant === 'critical';
   const dotMode = variant === 'critical' ? 'flashing' : variant === 'connected' ? 'breathing' : 'steady';
@@ -103,17 +142,15 @@ export const Banner = React.memo(function Banner({
   const containerStyle: ViewStyle = {
     backgroundColor: v.fill,
     borderColor: v.border,
-    ...(isAlarm ? shadows.glow(v.tone) : null),
+    ...(isAlarm ? (shadows.glow(v.tone) as ViewStyle) : null),
   };
 
-  const Row = onPress ? TouchableOpacity : View;
-
-  const content = (
+  const inner = (
     <>
       {isAlarm ? (
         <Animated.View
           pointerEvents="none"
-          style={[StyleSheet.absoluteFill, { backgroundColor: v.tone, opacity: flash }]}
+          style={[StyleSheet.absoluteFill, { backgroundColor: v.tone }, flashStyle]}
         />
       ) : null}
       <View style={styles.topRow}>
@@ -124,7 +161,7 @@ export const Banner = React.memo(function Banner({
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
       ) : null}
       {metrics && metrics.length > 0 ? (
-        <View style={[styles.metrics, { borderColor: colors.border }]}>
+        <View style={[styles.metrics, { borderColor: colors.divider }]}>
           {metrics.map((m) => (
             <View key={m.label} style={styles.metric}>
               <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>{m.label}</Text>
@@ -149,23 +186,63 @@ export const Banner = React.memo(function Banner({
     </>
   );
 
+  if (onPress) {
+    return (
+      <Pressable
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${title}${subtitle ? `. ${subtitle}` : ''}`}
+        testID={testID}
+        style={({ pressed }) => [
+          styles.banner,
+          containerStyle,
+          pressed && { opacity: 0.9 },
+        ]}
+      >
+        {inner}
+      </Pressable>
+    );
+  }
+
   return (
-    <Row
-      onPress={onPress}
-      activeOpacity={onPress ? 0.85 : 1}
-      accessibilityRole={onPress ? 'button' : undefined}
+    <View
       accessibilityLabel={`${title}${subtitle ? `. ${subtitle}` : ''}`}
       testID={testID}
       style={[styles.banner, containerStyle]}
     >
-      {content}
-    </Row>
+      {inner}
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
+  compactStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+    borderRadius: BorderRadius.full,
+    borderWidth: 1,
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.sm + 2,
+  },
+  compactLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flexShrink: 1,
+  },
+  compactTitle: {
+    fontFamily: Typography.fontFamily.semiBold,
+    fontSize: Typography.fontSize.sm,
+  },
+  compactTrailing: {
+    fontFamily: Typography.fontFamily.monoMedium,
+    fontSize: Typography.fontSize.xs,
+    fontVariant: ['tabular-nums'],
+  },
   banner: {
-    borderRadius: BorderRadius.xl,
+    borderRadius: BorderRadius.card,
     borderWidth: 1,
     padding: Spacing.base,
     overflow: 'hidden',
@@ -184,7 +261,7 @@ const styles = StyleSheet.create({
     fontFamily: Typography.fontFamily.regular,
     fontSize: Typography.fontSize.sm,
     marginTop: Spacing.xs,
-    lineHeight: 18,
+    lineHeight: 19,
   },
   metrics: {
     flexDirection: 'row',
@@ -195,13 +272,11 @@ const styles = StyleSheet.create({
     gap: Spacing.xl,
   },
   metric: {
-    minWidth: 80,
+    minWidth: 76,
   },
   metricLabel: {
     fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.xs,
-    textTransform: 'uppercase',
-    letterSpacing: 0.6,
   },
   metricValue: {
     fontFamily: Typography.fontFamily.monoMedium,

@@ -180,6 +180,7 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
         await detectAndAlert(data, currentSettings, { remote });
         const history = await loadOutageHistory(sid);
         if (!current()) return;
+        ForegroundServiceManager.reportTelemetry(data, remote);
         setTelemetry(data);
         setLastFetchTime(Date.now());
         setOutageHistory(history);
@@ -269,19 +270,29 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        await armRemotePolling();
         await GeofenceStore.stampBootMarker();
 
         const geo = await GeofenceStore.getState();
         if (cancelled) return;
         setGeofenceState(geo);
+        const keepRemotePolling = settings.remotePollingEnabled !== false;
         if (geo.inside !== false) {
+          if (keepRemotePolling) {
+            await armRemotePolling();
+          } else {
+            await disarmRemotePolling().catch(() => {});
+          }
           // Inside (or unknown — fail loud) -> siren-capable monitoring.
           await ForegroundServiceManager.startService('user').catch((err) => {
             console.warn('[AppContext] Failed to start foreground service:', err);
           });
         } else {
-          // Outside -> no FGS. Native fence wakes us on ENTER.
+          // Outside -> stop FGS; only keep WorkManager polling when "Polling always on" is enabled.
+          if (keepRemotePolling) {
+            await armRemotePolling();
+          } else {
+            await disarmRemotePolling().catch(() => {});
+          }
           await ForegroundServiceManager.stopService().catch(() => {});
         }
       } else {
@@ -321,7 +332,7 @@ export function AppContextProvider({ children }: { children: ReactNode }) {
       console.warn('[AppContext] Mode router failed:', err);
     });
     return () => { cancelled = true; };
-  }, [isAuthLoading, settingsLoaded, isLoggedIn, systemId, settings.monitoringMode, settings.homeZone, settings.foregroundServiceEnabled]);
+  }, [isAuthLoading, settingsLoaded, isLoggedIn, systemId, settings.monitoringMode, settings.homeZone, settings.foregroundServiceEnabled, settings.remotePollingEnabled]);
 
   // ─── Actions ──────────────────────────────────────────────────────────────
 

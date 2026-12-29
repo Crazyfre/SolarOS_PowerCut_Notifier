@@ -71,7 +71,7 @@ function contextEnvironment({ startupGate, initialSettings, inside = null } = {}
     [path.join(root, 'src/services/updateChecker')]: { checkForUpdates: async () => null },
     [path.join(root, 'src/services/notifications')]: { registerNotificationChannels: async () => {} },
     [path.join(root, 'src/services/foregroundService')]: { ForegroundServiceManager: {
-      stopService: async () => { stops++; }, startService: async () => {},
+      stopService: async () => { stops++; }, startService: async () => {}, reportTelemetry: () => {},
     } },
     [path.join(root, 'src/services/geofenceService')]: { ...Object.fromEntries(
       ['armRemotePolling', 'disarmRemotePolling', 'registerGeofence', 'unregisterGeofence'].map((name) => [name, async () => true])),

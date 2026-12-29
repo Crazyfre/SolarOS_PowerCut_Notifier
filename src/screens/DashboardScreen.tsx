@@ -1,3 +1,12 @@
+// DashboardScreen — Helios Instrument overview.
+// Signature Live Horizon Aura responds to real-time solar/grid/outage state.
+// Eliminates redundant 4-across stats & System Health duplication in favor of:
+//   1. Adaptive Status Strip (quiet pill when healthy, command banner on outage)
+//   2. Hero Power Flow Stage (curved busbars + 5 custom solar SVG icons)
+//   3. Battery Reserve Card (40px figure + Reanimated charging sheen Gauge)
+//   4. Spacious 2-column Today's Energy pair (Solar + Home load)
+//   5. Optional compact Home Zone strip + smooth collapsible Live Telemetry drawer
+
 import React, { useState, useCallback, useEffect, memo } from 'react';
 import {
   View,
@@ -5,14 +14,21 @@ import {
   StyleSheet,
   ScrollView,
   RefreshControl,
-  TouchableOpacity,
+  Pressable,
   ActivityIndicator,
   Linking,
   AppState,
 } from 'react-native';
+import Animated, {
+  FadeInDown,
+  FadeOutUp,
+  LinearTransition,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useApp } from '../context/AppContext';
-import { useTheme, Typography, Spacing, PAGE_GUTTER } from '../theme';
-import { StatusCard } from '../components/StatusCard';
+import { useTheme, Typography, Spacing, PAGE_GUTTER, BorderRadius } from '../theme';
 import { PowerFlowDiagram } from '../components/PowerFlowDiagram';
 import { TabSwipeRegion } from '../components/TabSwipeRegion';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
@@ -22,40 +38,25 @@ import { isRunningInExpoGo } from '../services/notifications';
 import { GeofenceStore } from '../storage/geofenceStore';
 import OutageAlarm from '../../modules/outage-alarm';
 import {
-  ScreenHeader,
-  HeaderAction,
+  AuraTone,
+  Badge,
   Banner,
   BannerVariant,
-  SectionHeader,
   Card,
-  Badge,
   Gauge,
+  HeaderAction,
+  HorizonAura,
+  ScreenHeader,
+  SectionHeader,
   StatusDot,
-  Button,
 } from '../components/ui';
-import {
-  Settings,
-  TriangleAlert,
-  Rocket,
-  Smartphone,
-  Radio,
-  PlugZap,
-  CircleOff,
-  BatteryCharging,
-  BatteryMedium,
-  BatteryLow,
-  BatteryWarning,
-  BatteryFull,
-  PanelTop,
-  ChevronDown,
-  ChevronRight,
-  House,
-  SunMedium,
-  CircleCheckBig,
-  LogOut,
-} from '../components/icons';
+import { ChevronDown, MapPin, Radio, Settings } from '../components/icons';
+import { HomeLoadIcon, LiveBatteryIcon, PvArrayIcon } from '../components/icons/solar';
+import { haptics } from '../utils/haptics';
 
 function formatPower(watts: number): string {
+  const abs = Math.abs(watts);
+  if (abs >= 1000) return `${(watts / 1000).toFixed(2)} kW`;
   return `${Math.round(watts)} W`;
 }
 
@@ -100,7 +101,11 @@ function formatRelativeAge(diffMs: number, fallbackTime: number): string {
   return new Date(fallbackTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, sourceTimestampMs, isFetching }: {
+const DashboardHeader = memo(function DashboardHeader({
+  lastFetchTime,
+  sourceTimestampMs,
+  isFetching,
+}: {
   lastFetchTime: number | null;
   sourceTimestampMs?: number | null;
   isFetching: boolean;
@@ -108,20 +113,21 @@ const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, sourceTim
   const { colors } = useTheme();
   const navigation = useNavigation<any>();
   const nowTick = useVisualClock(lastFetchTime);
+
   let subtitle = 'Connecting…';
   if (lastFetchTime) {
-    const fetchAge = formatRelativeAge(nowTick - lastFetchTime, lastFetchTime);
-    subtitle = `Updated ${fetchAge}`;
+    subtitle = `Updated ${formatRelativeAge(nowTick - lastFetchTime, lastFetchTime)}`;
     if (sourceTimestampMs && nowTick - sourceTimestampMs >= STALE_SOURCE_THRESHOLD_MS) {
-      const sourceAge = formatRelativeAge(nowTick - sourceTimestampMs, sourceTimestampMs);
-      subtitle += ` · Inverter data ${sourceAge}`;
+      subtitle += ` (inverter ${formatRelativeAge(nowTick - sourceTimestampMs, sourceTimestampMs)})`;
     }
   }
 
   return (
     <ScreenHeader
+      transparent
       title="SolarGuard"
       subtitle={subtitle}
+      liveSubtitle={!!lastFetchTime}
       right={
         <View style={styles.headerActions}>
           {isFetching ? (
@@ -129,7 +135,7 @@ const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, sourceTim
           ) : null}
           <HeaderAction
             onPress={() => navigation.navigate('Settings')}
-            icon={<Settings size={20} color={colors.textPrimary} strokeWidth={2} />}
+            icon={<Settings size={19} color={colors.textPrimary} strokeWidth={1.85} />}
             accessibilityLabel="Settings"
             testID="settings-button"
           />
@@ -141,7 +147,6 @@ const DashboardHeader = memo(function DashboardHeader({ lastFetchTime, sourceTim
 
 const OngoingElapsed = memo(function OngoingElapsed({ outageStart }: { outageStart: number | null }) {
   const nowTick = useVisualClock(outageStart);
-
   if (!outageStart) return <Text>—</Text>;
   const secs = Math.max(0, Math.floor((nowTick - outageStart) / 1000));
   const h = Math.floor(secs / 3600);
@@ -153,20 +158,30 @@ const OngoingElapsed = memo(function OngoingElapsed({ outageStart }: { outageSta
 
 export function DashboardScreen() {
   const { telemetry, isFetching, fetchError, refreshTelemetry, lastFetchTime, updateInfo, settings, logout } = useApp();
-  const { colors } = useTheme();
+  const { colors, shadows } = useTheme();
   const insets = useSafeAreaInsets();
   const [outageStart, setOutageStart] = useState<number | null>(null);
   const [diagExpanded, setDiagExpanded] = useState(false);
   const [zoneState, setZoneState] = useState<{ inside: boolean | null } | null>(null);
+  const chevronRot = useSharedValue(0);
 
   const isGridOn = telemetry?.gridRelayStatus === 'on';
   const isOutage = telemetry?.gridRelayStatus === 'off';
   const batteryIsCharging = telemetry?.batteryStatus === 'CHARGE';
+  const batteryIsDischarging = telemetry?.batteryStatus === 'DISCHARGE';
   const warningThreshold = settings?.batteryWarningThreshold ?? 20;
+  const soc = telemetry?.batterySoc ?? 0;
   const isCritical = isOutage && (telemetry?.batterySoc ?? 100) <= warningThreshold;
   const isGeofenced = settings?.monitoringMode === 'geofenced' && !!settings?.homeZone;
 
-  // Load geofence inside/outside state (location-aware monitoring)
+  const auraTone: AuraTone = isCritical
+    ? 'critical'
+    : isOutage
+      ? 'battery'
+      : (telemetry?.pvPower ?? 0) > 200
+        ? 'solar'
+        : 'grid';
+
   useEffect(() => {
     if (!isGeofenced) {
       setZoneState(null);
@@ -195,46 +210,35 @@ export function DashboardScreen() {
     setOutageStart(ts);
   }, [refreshTelemetry]);
 
-  // ─── Derived values ──────────────────────────────────────────────────────
-
   const batteryCapacity = settings?.batteryCapacity ?? 5.12;
 
   const getBackupTimeText = (): string => {
     if (!telemetry) return '—';
-    const soc = telemetry.batterySoc ?? 0;
+    const currentSoc = telemetry.batterySoc ?? 0;
     const load = telemetry.usePower ?? Math.abs(telemetry.batteryPower ?? 0) ?? 300;
-    const capacityWh = batteryCapacity * 1000;
-    const usableEnergyWh = capacityWh * (soc / 100);
+    const usableEnergyWh = batteryCapacity * 1000 * (currentSoc / 100);
     const actualLoad = load > 0 ? load : 100;
-    const hours = usableEnergyWh / actualLoad;
-    const totalMins = Math.round(hours * 60);
+    const totalMins = Math.round((usableEnergyWh / actualLoad) * 60);
     const h = Math.floor(totalMins / 60);
     const m = totalMins % 60;
-    if (h > 0) return `${h}h ${m}m`;
-    return `${m}m`;
+    return h > 0 ? `${h}h ${m}m` : `${m}m`;
   };
 
-  const getBatteryHealth = () => {
-    const soc = telemetry?.batterySoc ?? 100;
-    if (soc > 50) return 'Excellent';
-    if (soc > 20) return 'Good';
-    if (soc > 10) return 'Fair';
-    return 'Critical';
-  };
-
-  const getSolarHealth = () => {
-    const pv = telemetry?.pvPower ?? 0;
-    if (pv > 1000) return 'Producing';
-    if (pv > 0) return 'Low Sun';
-    return 'No Sun';
-  };
-
-  // ─── Banner priority resolution (exactly one slot) ────────────────────────
+  const batteryColor = batteryIsCharging
+    ? colors.charge
+    : batteryIsDischarging
+      ? colors.discharge
+      : soc <= warningThreshold
+        ? colors.danger
+        : soc <= 50
+          ? colors.warning
+          : colors.success;
 
   const resolveBanner = (): {
     variant: BannerVariant;
     title: string;
     subtitle?: string;
+    trailing?: string;
     metrics?: { label: string; value: React.ReactNode }[];
     actions?: { label: string; onPress: () => void }[];
     onPress?: () => void;
@@ -243,18 +247,20 @@ export function DashboardScreen() {
     if (telemetry && isCritical) {
       return {
         variant: 'critical',
-        title: 'Battery Critical',
-        subtitle: 'Grid offline — battery below warning threshold.',
+        title: 'Battery critical',
+        subtitle: 'Grid offline and reserve is below your warning limit.',
         metrics: [
           { label: 'Elapsed', value: <OngoingElapsed outageStart={outageStart} /> },
-          { label: 'Charge', value: `${telemetry.batterySoc ?? 0}%` },
+          { label: 'Charge', value: `${Math.round(soc)}%` },
           { label: 'Remaining', value: getBackupTimeText() },
         ],
         actions: [
           {
-            label: 'Silence Alarm',
+            label: 'Silence alarm',
             onPress: () => {
-              try { OutageAlarm.stopAlarm(); } catch {}
+              try {
+                OutageAlarm.stopAlarm();
+              } catch {}
             },
           },
         ],
@@ -263,13 +269,13 @@ export function DashboardScreen() {
     if (telemetry && isOutage) {
       return {
         variant: 'battery',
-        title: 'Running on Battery',
+        title: 'Running on battery',
         subtitle: isGeofenced && zoneState?.inside === false
-          ? 'Grid offline — you are outside your home zone, alarm is notification-only.'
-          : 'Grid offline — the house is running on stored energy.',
+          ? 'Grid offline. Outside your home zone, so alerts are notification-only.'
+          : 'Grid offline. Home loads are running on stored energy.',
         metrics: [
           { label: 'Elapsed', value: <OngoingElapsed outageStart={outageStart} /> },
-          { label: 'Charge', value: `${telemetry.batterySoc ?? 0}%` },
+          { label: 'Charge', value: `${Math.round(soc)}%` },
           { label: 'Remaining', value: getBackupTimeText() },
         ],
       };
@@ -277,32 +283,30 @@ export function DashboardScreen() {
     if (telemetry && isGridOn) {
       const wire = telemetry.wirePower ?? 0;
       const isExporting = wire < 0;
-      const powerStr = formatPower(Math.abs(wire));
+      const trailing = isExporting
+        ? `Export ${formatPower(Math.abs(wire))}`
+        : wire > 0
+          ? `Import ${formatPower(wire)}`
+          : 'Standby';
       return {
         variant: 'connected',
-        title: 'Grid Connected',
-        subtitle: isExporting
-          ? `Exporting ${powerStr} to grid`
-          : wire > 0
-            ? `Importing ${powerStr} from grid`
-            : 'Standing by',
+        title: 'Grid connected',
+        trailing,
       };
     }
     if (fetchError) {
       const isAuth = fetchError.includes('Session expired');
       return {
         variant: 'error',
-        title: isAuth ? 'Login Required' : 'Connection Issue',
+        title: isAuth ? 'Sign in required' : 'Connection issue',
         subtitle: fetchError,
-        actions: isAuth
-          ? [{ label: 'Sign In', onPress: () => logout() }]
-          : undefined,
+        actions: isAuth ? [{ label: 'Sign in', onPress: () => logout() }] : undefined,
       };
     }
     if (updateInfo?.updateAvailable) {
       return {
         variant: 'info',
-        title: 'Update Available',
+        title: 'Update available',
         subtitle: `Version ${updateInfo.latestVersion} is ready to install.`,
         onPress: () => Linking.openURL(updateInfo.releaseUrl).catch(() => {}),
       };
@@ -312,7 +316,7 @@ export function DashboardScreen() {
         variant: 'info',
         infoTone: 'brand',
         title: 'Running in Expo Go',
-        subtitle: 'Push notifications are disabled — use a dev build for full alarm functionality.',
+        subtitle: 'Push alarms require a development build.',
       };
     }
     return null;
@@ -320,16 +324,16 @@ export function DashboardScreen() {
 
   const banner = resolveBanner();
 
-  // Battery state helper for the compact stats row (matches 14px icons)
-  const batteryIcon = (() => {
-    const soc = telemetry?.batterySoc ?? 100;
-    const c = batteryIsCharging ? colors.charge : telemetry?.batteryStatus === 'DISCHARGE' ? colors.discharge : colors.textSecondary;
-    if (batteryIsCharging) return <BatteryCharging size={14} color={c} strokeWidth={2} />;
-    if (soc > 80) return <BatteryFull size={14} color={c} strokeWidth={2} />;
-    if (soc > 30) return <BatteryMedium size={14} color={c} strokeWidth={2} />;
-    if (soc > 10) return <BatteryLow size={14} color={c} strokeWidth={2} />;
-    return <BatteryWarning size={14} color={c} strokeWidth={2} />;
-  })();
+  const toggleDiagnostics = () => {
+    haptics.selection();
+    const next = !diagExpanded;
+    setDiagExpanded(next);
+    chevronRot.value = withSpring(next ? 180 : 0, { damping: 20, stiffness: 260 });
+  };
+
+  const chevronStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${chevronRot.value}deg` }],
+  }));
 
   const rawRows: [string, string][] = telemetry
     ? [
@@ -350,6 +354,8 @@ export function DashboardScreen() {
 
   return (
     <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <HorizonAura tone={auraTone} height={290} />
+
       <DashboardHeader
         lastFetchTime={lastFetchTime}
         sourceTimestampMs={telemetry?.sourceTimestampMs ?? null}
@@ -361,7 +367,11 @@ export function DashboardScreen() {
           style={styles.scroll}
           contentContainerStyle={[
             styles.scrollContent,
-            { paddingLeft: PAGE_GUTTER + insets.left, paddingRight: PAGE_GUTTER + insets.right },
+            {
+              paddingLeft: PAGE_GUTTER + insets.left,
+              paddingRight: PAGE_GUTTER + insets.right,
+              paddingBottom: 108 + insets.bottom,
+            },
           ]}
           showsVerticalScrollIndicator={false}
           refreshControl={
@@ -373,24 +383,23 @@ export function DashboardScreen() {
             />
           }
         >
-          {/* No data yet */}
           {!telemetry && !fetchError && !isFetching ? (
             <View style={styles.emptyState}>
-              <Radio size={48} color={colors.textDisabled} style={{ marginBottom: Spacing.base }} />
+              <Radio size={44} color={colors.textDisabled} style={{ marginBottom: Spacing.md }} />
               <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                Fetching inverter data…
+                Waiting for inverter telemetry…
               </Text>
             </View>
           ) : null}
 
-          {/* Single-slot status banner */}
           {banner ? (
             <View style={styles.bannerWrap} key={banner.variant + banner.title}>
               <Banner
                 variant={banner.variant}
                 title={banner.title}
                 subtitle={banner.subtitle}
-                metrics={'metrics' in banner ? banner.metrics : undefined}
+                trailing={banner.trailing}
+                metrics={banner.metrics}
                 actions={banner.actions}
                 onPress={banner.onPress}
                 infoTone={banner.infoTone}
@@ -401,234 +410,221 @@ export function DashboardScreen() {
 
           {telemetry ? (
             <>
-              {/* Power flow — the hero instrument */}
-              <SectionHeader title="Power Flow" />
-              <Card style={styles.flowCard}>
+              {/* Hero Stage — Live Power Flow */}
+              <Card variant="stage" style={styles.flowCard}>
                 <PowerFlowDiagram
                   gridOn={!!isGridOn}
                   pvPower={telemetry.pvPower}
                   batteryStatus={telemetry.batteryStatus}
+                  batteryPower={telemetry.batteryPower}
+                  batteryBv={telemetry.batteryBv}
                   usePower={telemetry.usePower}
                   wirePower={telemetry.wirePower}
                   batterySoc={telemetry.batterySoc}
                 />
               </Card>
 
-              {/* Battery + backup estimate */}
-              <SectionHeader title="Battery" right={<Badge label={`${getBackupTimeText()} left`} tone={(telemetry.batterySoc ?? 0) <= warningThreshold ? 'danger' : 'neutral'} />} />
+              {/* Battery Reserve */}
+              <SectionHeader
+                title="Battery reserve"
+                right={
+                  <Badge
+                    label={`${getBackupTimeText()} left`}
+                    tone={soc <= warningThreshold ? 'danger' : 'neutral'}
+                  />
+                }
+              />
               <Card>
-                <View style={styles.batteryTop}>
-                  <View style={styles.batteryId}>
-                    {batteryIsCharging ? (
-                      <BatteryCharging size={20} color={colors.charge} strokeWidth={2} />
-                    ) : telemetry.batteryStatus === 'DISCHARGE' ? (
-                      <BatteryMedium size={20} color={colors.discharge} strokeWidth={2} />
-                    ) : (
-                      <BatteryMedium size={20} color={colors.textSecondary} strokeWidth={2} />
-                    )}
-                    <Text style={[styles.batteryState, { color: colors.textPrimary }]}>
-                      {telemetry.batteryStatus === 'CHARGE'
-                        ? 'Charging'
-                        : telemetry.batteryStatus === 'DISCHARGE'
-                          ? 'Discharging'
-                          : 'Idle'}
-                    </Text>
-                    {(telemetry.batterySoc ?? 0) <= warningThreshold && (
-                      <Badge label="Low" tone="danger" />
-                    )}
-                  </View>
-                  <Text style={[styles.batteryVoltage, { color: colors.textSecondary }]}>
-                    {telemetry.batteryBv ?? 0} V
-                  </Text>
-                </View>
-                <View style={styles.batteryReadout}>
-                  <Text style={[styles.batteryPercent, { color: colors.textPrimary }]}>
-                    {Math.round(telemetry.batterySoc ?? 0)}
-                    <Text style={[styles.batteryPercentUnit, { color: colors.textSecondary }]}>%</Text>
-                  </Text>
-                  <Text style={[styles.batteryPowerText, { color: batteryIsCharging ? colors.chargeText : colors.dischargeText }]}>
-                    {telemetry.batteryStatus === 'IDLE'
-                      ? '0 W'
-                      : `${telemetry.batteryStatus === 'CHARGE' ? '+' : '−'}${formatPower(Math.abs(telemetry.batteryPower ?? 0))}`}
-                  </Text>
-                </View>
-                <Gauge value={telemetry.batterySoc ?? 0} />
-              </Card>
-
-              {/* Stats — 4 across, one row */}
-              <SectionHeader title="Telemetry" />
-              <View style={styles.statsRow4}>
-                <StatusCard
-                  compact
-                  title="Grid"
-                  value={isGridOn ? 'On' : 'Off'}
-                  subtitle={isGridOn ? 'Connected' : 'Power cut'}
-                  tone={isGridOn ? 'success' : 'danger'}
-                  live={isGridOn}
-                  testID="card-grid"
-                />
-                <StatusCard
-                  compact
-                  title="Load"
-                  value={formatPower(telemetry.usePower ?? 0)}
-                  subtitle={`${(telemetry.useValue ?? 0).toFixed(1)} kWh`}
-                  numeric
-                  icon={<House size={14} color={colors.textSecondary} strokeWidth={2} />}
-                  testID="card-load"
-                />
-                <StatusCard
-                  compact
-                  title="Battery"
-                  value={`${Math.round(telemetry.batterySoc ?? 0)}%`}
-                  subtitle={
-                    telemetry.batteryStatus === 'CHARGE'
-                      ? 'Charging'
-                      : telemetry.batteryStatus === 'DISCHARGE'
-                        ? 'Discharging'
-                        : 'Idle'
-                  }
-                  tone={batteryIsCharging ? 'info' : telemetry.batteryStatus === 'DISCHARGE' ? 'discharge' : 'neutral'}
-                  icon={batteryIcon}
-                  testID="card-battery"
-                />
-                <StatusCard
-                  compact
-                  title="Solar"
-                  value={formatPower(telemetry.pvPower ?? 0)}
-                  subtitle={`${(telemetry.generationValue ?? 0).toFixed(1)} kWh`}
-                  tone="brand"
-                  live={(telemetry.pvPower ?? 0) > 0}
-                  numeric
-                  icon={<SunMedium size={14} color={(telemetry.pvPower ?? 0) > 0 ? colors.brand : colors.textDisabled} strokeWidth={2} />}
-                  testID="card-solar"
-                />
-              </View>
-
-              {/* System health strip */}
-              <SectionHeader title="System Health" />
-              <Card>
-                {isGeofenced ? (
-                  <>
-                    <View style={styles.healthRow}>
-                      <Text style={[styles.healthLabel, { color: colors.textSecondary }]}>Location</Text>
-                      <View style={styles.healthValue}>
-                        <StatusDot
-                          size={7}
-                          color={zoneState?.inside === false ? colors.warning : colors.success}
-                          mode="breathing"
-                        />
-                        <Text
-                          style={[
-                            styles.healthText,
-                            {
-                              color:
-                                zoneState?.inside === false
-                                  ? colors.warningText
-                                  : colors.successText,
-                            },
-                          ]}
-                        >
-                          {zoneState?.inside === false ? 'Outside home zone' : 'Inside home zone'}
-                        </Text>
-                      </View>
+                <View style={styles.batteryTopRow}>
+                  <View style={styles.batteryLeft}>
+                    <View style={[styles.batteryIconWrap, { backgroundColor: colors.surface2 }]}>
+                      <LiveBatteryIcon
+                        size={24}
+                        color={batteryColor}
+                        soc={soc}
+                        status={telemetry.batteryStatus}
+                      />
                     </View>
-                    <View style={[styles.healthDivider, { backgroundColor: colors.divider }]} />
-                  </>
-                ) : null}
-                <View style={styles.healthRow}>
-                  <Text style={[styles.healthLabel, { color: colors.textSecondary }]}>Battery</Text>
-                  <View style={styles.healthValue}>
-                    <StatusDot
-                      size={7}
-                      color={getBatteryHealth() === 'Critical' ? colors.danger : colors.success}
-                      mode={getBatteryHealth() === 'Critical' ? 'flashing' : 'steady'}
-                    />
-                    <Text
-                      style={[
-                        styles.healthText,
-                        { color: getBatteryHealth() === 'Critical' ? colors.dangerText : colors.successText },
-                      ]}
-                    >
-                      {getBatteryHealth()} · {telemetry.batterySoc ?? 0}%
-                    </Text>
-                  </View>
-                </View>
-                <View style={[styles.healthDivider, { backgroundColor: colors.divider }]} />
-                <View style={styles.healthRow}>
-                  <Text style={[styles.healthLabel, { color: colors.textSecondary }]}>Grid Connection</Text>
-                  <View style={styles.healthValue}>
-                    <StatusDot size={7} color={isGridOn ? colors.success : colors.danger} mode="steady" />
-                    <Text style={[styles.healthText, { color: isGridOn ? colors.successText : colors.dangerText }]}>
-                      {isGridOn ? 'Stable' : 'Offline'}
-                    </Text>
-                  </View>
-                </View>
-                <View style={[styles.healthDivider, { backgroundColor: colors.divider }]} />
-                <View style={styles.healthRow}>
-                  <Text style={[styles.healthLabel, { color: colors.textSecondary }]}>Solar Production</Text>
-                  <View style={styles.healthValue}>
-                    <StatusDot
-                      size={7}
-                      color={(telemetry.pvPower ?? 0) > 1000 ? colors.success : (telemetry.pvPower ?? 0) > 0 ? colors.warning : colors.textDisabled}
-                      mode="steady"
-                    />
-                    <Text
-                      style={[
-                        styles.healthText,
-                        {
-                          color:
-                            (telemetry.pvPower ?? 0) > 1000
-                              ? colors.successText
-                              : (telemetry.pvPower ?? 0) > 0
-                                ? colors.warningText
-                                : colors.textSecondary,
-                        },
-                      ]}
-                    >
-                      {getSolarHealth()}
-                    </Text>
-                  </View>
-                </View>
-              </Card>
-
-              {/* Raw diagnostics drawer — power-user surface, collapsed by default */}
-              <TouchableOpacity
-                onPress={() => setDiagExpanded(!diagExpanded)}
-                accessibilityRole="button"
-                accessibilityLabel="Toggle raw telemetry"
-                style={styles.diagToggle}
-              >
-                <Text style={[styles.diagToggleLabel, { color: colors.textSecondary }]}>
-                  Live Data
-                </Text>
-                {diagExpanded ? (
-                  <ChevronDown size={16} color={colors.textSecondary} />
-                ) : (
-                  <ChevronRight size={16} color={colors.textSecondary} />
-                )}
-              </TouchableOpacity>
-              {diagExpanded ? (
-                <Card style={styles.diagCard}>
-                  {rawRows.map(([key, val]) => (
-                    <View key={key} style={styles.rawRow}>
-                      <Text style={[styles.rawKey, { color: colors.textSecondary }]}>{key}</Text>
-                      <Text
-                        style={[
-                          styles.rawVal,
-                          { color: colors.textPrimary },
-                          key === 'gridRelayStatus' && {
-                            color: val === 'on' ? colors.successText : colors.dangerText,
-                          },
-                        ]}
-                      >
-                        {val}
+                    <View>
+                      <Text style={[styles.batteryPercent, { color: colors.textPrimary }]}>
+                        {Math.round(soc)}
+                        <Text style={[styles.batteryPercentUnit, { color: colors.textSecondary }]}>%</Text>
+                      </Text>
+                      <Text style={[styles.batterySub, { color: colors.textSecondary }]}>
+                        {batteryIsCharging
+                          ? 'Charging'
+                          : batteryIsDischarging
+                            ? 'Discharging'
+                            : 'Idle'}
+                        {`  ${(telemetry.batteryBv ?? 0).toFixed(1)} V`}
                       </Text>
                     </View>
-                  ))}
-                </Card>
+                  </View>
+
+                  <View style={styles.batteryRight}>
+                    <Text
+                      style={[
+                        styles.batteryPowerText,
+                        { color: batteryIsCharging ? colors.chargeText : batteryIsDischarging ? colors.dischargeText : colors.textSecondary },
+                      ]}
+                    >
+                      {telemetry.batteryStatus === 'IDLE'
+                        ? '0 W'
+                        : `${batteryIsCharging ? '+' : '−'}${formatPower(Math.abs(telemetry.batteryPower ?? 0))}`}
+                    </Text>
+                    {soc <= warningThreshold ? (
+                      <Badge label="Low reserve" tone="danger" style={{ marginTop: 4 }} />
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={{ marginTop: Spacing.md }}>
+                  <Gauge
+                    value={soc}
+                    color={batteryColor}
+                    charging={batteryIsCharging}
+                  />
+                </View>
+              </Card>
+
+              {/* Today's Energy — Spacious 2-column pair (replaces cramped 4-across) */}
+              <SectionHeader title="Today's energy" />
+              <View style={styles.pairRow}>
+                <View
+                  testID="card-solar"
+                  style={[
+                    styles.energyTile,
+                    { backgroundColor: colors.surface1, borderColor: colors.border },
+                    shadows.card as object,
+                  ]}
+                >
+                  <View style={styles.energyTileHead}>
+                    <View style={[styles.tileIconChip, { backgroundColor: colors.brandFill }]}>
+                      <PvArrayIcon size={18} color={colors.brand} active={(telemetry.pvPower ?? 0) > 0} />
+                    </View>
+                    <Text style={[styles.tileLabel, { color: colors.textSecondary }]}>Solar</Text>
+                  </View>
+                  <View style={styles.tileFigureRow}>
+                    <Text style={[styles.tileFigure, { color: colors.textPrimary }]}>
+                      {(telemetry.generationValue ?? 0).toFixed(1)}
+                    </Text>
+                    <Text style={[styles.tileUnit, { color: colors.textSecondary }]}>kWh</Text>
+                  </View>
+                  <Text style={[styles.tileFoot, { color: colors.brandBright }]}>
+                    {formatPower(telemetry.pvPower ?? 0)} now
+                  </Text>
+                </View>
+
+                <View
+                  testID="card-load"
+                  style={[
+                    styles.energyTile,
+                    { backgroundColor: colors.surface1, borderColor: colors.border },
+                    shadows.card as object,
+                  ]}
+                >
+                  <View style={styles.energyTileHead}>
+                    <View style={[styles.tileIconChip, { backgroundColor: colors.surface2 }]}>
+                      <HomeLoadIcon
+                        size={18}
+                        color={colors.textPrimary}
+                        active={(telemetry.usePower ?? 0) > 0}
+                        windowColor={colors.brand}
+                      />
+                    </View>
+                    <Text style={[styles.tileLabel, { color: colors.textSecondary }]}>Home load</Text>
+                  </View>
+                  <View style={styles.tileFigureRow}>
+                    <Text style={[styles.tileFigure, { color: colors.textPrimary }]}>
+                      {(telemetry.useValue ?? 0).toFixed(1)}
+                    </Text>
+                    <Text style={[styles.tileUnit, { color: colors.textSecondary }]}>kWh</Text>
+                  </View>
+                  <Text style={[styles.tileFoot, { color: colors.textSecondary }]}>
+                    {formatPower(telemetry.usePower ?? 0)} now
+                  </Text>
+                </View>
+              </View>
+
+              {/* Compact Home Zone strip (only when geofencing is active) */}
+              {isGeofenced ? (
+                <View
+                  style={[
+                    styles.zoneStrip,
+                    { backgroundColor: colors.surface1, borderColor: colors.border },
+                    shadows.card as object,
+                  ]}
+                >
+                  <View style={styles.zoneLeft}>
+                    <MapPin
+                      size={16}
+                      color={zoneState?.inside === false ? colors.warning : colors.success}
+                      strokeWidth={1.85}
+                    />
+                    <Text style={[styles.zoneText, { color: colors.textPrimary }]}>
+                      {zoneState?.inside === false ? 'Outside home zone' : 'Inside home zone'}
+                    </Text>
+                  </View>
+                  <StatusDot
+                    size={7}
+                    color={zoneState?.inside === false ? colors.warning : colors.success}
+                    mode="breathing"
+                  />
+                </View>
               ) : null}
 
-              <View style={{ height: Spacing['3xl'] }} />
+              {/* Collapsible Live Telemetry drawer */}
+              <Animated.View layout={LinearTransition.springify().damping(20)}>
+                <Pressable
+                  onPress={toggleDiagnostics}
+                  accessibilityRole="button"
+                  accessibilityLabel="Toggle live telemetry"
+                  accessibilityState={{ expanded: diagExpanded }}
+                  style={[
+                    styles.diagToggle,
+                    { backgroundColor: colors.surface1, borderColor: colors.border },
+                  ]}
+                >
+                  <Text style={[styles.diagToggleLabel, { color: colors.textPrimary }]}>
+                    Live telemetry
+                  </Text>
+                  <Animated.View style={chevronStyle}>
+                    <ChevronDown size={18} color={colors.textSecondary} strokeWidth={1.85} />
+                  </Animated.View>
+                </Pressable>
+
+                {diagExpanded ? (
+                  <Animated.View
+                    entering={FadeInDown.duration(180)}
+                    exiting={FadeOutUp.duration(130)}
+                  >
+                    <Card variant="subtle" style={styles.diagCard}>
+                      {rawRows.map(([key, val], idx) => (
+                        <View
+                          key={key}
+                          style={[
+                            styles.rawRow,
+                            idx > 0 && { borderTopWidth: 1, borderTopColor: colors.divider },
+                          ]}
+                        >
+                          <Text style={[styles.rawKey, { color: colors.textSecondary }]}>{key}</Text>
+                          <Text
+                            style={[
+                              styles.rawVal,
+                              { color: colors.textPrimary },
+                              key === 'gridRelayStatus' && {
+                                color: val === 'on' ? colors.successText : colors.dangerText,
+                              },
+                            ]}
+                          >
+                            {val}
+                          </Text>
+                        </View>
+                      ))}
+                    </Card>
+                  </Animated.View>
+                ) : null}
+              </Animated.View>
             </>
           ) : null}
         </ScrollView>
@@ -645,14 +641,17 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: PAGE_GUTTER,
+    paddingTop: Spacing.xs,
+    width: '100%',
+    maxWidth: 640,
+    alignSelf: 'center',
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   bannerWrap: {
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
   },
   emptyState: {
     alignItems: 'center',
@@ -664,106 +663,153 @@ const styles = StyleSheet.create({
   },
   flowCard: {
     alignItems: 'center',
-    paddingVertical: Spacing.lg,
+    paddingVertical: Spacing.base,
   },
-  batteryId: {
+  batteryTopRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  batteryLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.md,
   },
-  batteryState: {
-    fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.base,
-  },
-  batteryTop: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  batteryIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: BorderRadius.lg,
     alignItems: 'center',
-    marginBottom: Spacing.md,
-  },
-  batteryVoltage: {
-    fontFamily: Typography.fontFamily.mono,
-    fontSize: Typography.fontSize.sm,
-    fontVariant: ['tabular-nums'],
-  },
-  batteryReadout: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    justifyContent: 'space-between',
-    marginBottom: Spacing.sm,
+    justifyContent: 'center',
   },
   batteryPercent: {
     fontFamily: Typography.fontFamily.displayBold,
-    fontSize: Typography.fontSize['3xl'],
+    fontSize: Typography.fontSize['4xl'] - 4,
+    lineHeight: 40,
     fontVariant: ['tabular-nums'],
-    letterSpacing: -0.5,
+    letterSpacing: -1.1,
   },
   batteryPercentUnit: {
     fontSize: Typography.fontSize.xl,
+  },
+  batterySub: {
+    fontFamily: Typography.fontFamily.regular,
+    fontSize: Typography.fontSize.xs,
+    marginTop: 2,
+  },
+  batteryRight: {
+    alignItems: 'flex-end',
   },
   batteryPowerText: {
     fontFamily: Typography.fontFamily.monoMedium,
     fontSize: Typography.fontSize.base,
     fontVariant: ['tabular-nums'],
   },
-  statsRow4: {
+  pairRow: {
     flexDirection: 'row',
-    gap: Spacing.sm,
+    gap: Spacing.md,
   },
-  healthRow: {
+  energyTile: {
+    flex: 1,
+    borderRadius: BorderRadius.card,
+    borderWidth: 1,
+    padding: Spacing.base,
+  },
+  energyTileHead: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: Spacing.sm + 2,
+    gap: Spacing.sm,
+    marginBottom: Spacing.md,
   },
-  healthLabel: {
+  tileIconChip: {
+    width: 32,
+    height: 32,
+    borderRadius: BorderRadius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tileLabel: {
     fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.sm,
   },
-  healthValue: {
+  tileFigureRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 5,
+  },
+  tileFigure: {
+    fontFamily: Typography.fontFamily.displayBold,
+    fontSize: Typography.fontSize['2xl'],
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.6,
+  },
+  tileUnit: {
+    fontFamily: Typography.fontFamily.regular,
+    fontSize: Typography.fontSize.xs,
+  },
+  tileFoot: {
+    fontFamily: Typography.fontFamily.monoMedium,
+    fontSize: Typography.fontSize.xs,
+    fontVariant: ['tabular-nums'],
+    marginTop: 4,
+  },
+  zoneStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Spacing.md,
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+  },
+  zoneLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
   },
-  healthText: {
-    fontFamily: Typography.fontFamily.semiBold,
+  zoneText: {
+    fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.sm,
-  },
-  healthDivider: {
-    height: 1,
-    marginVertical: 2,
   },
   diagToggle: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: Spacing.sm,
-    marginTop: Spacing.sm,
-    marginBottom: Spacing.xs,
-    minHeight: 44,
+    paddingHorizontal: Spacing.base,
+    paddingVertical: Spacing.md,
+    marginTop: Spacing.md,
+    borderRadius: BorderRadius.lg,
+    borderWidth: 1,
+    minHeight: 50,
   },
   diagToggleLabel: {
     fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.xs,
-    letterSpacing: Typography.tracking.label,
-    textTransform: 'uppercase',
+    fontSize: Typography.fontSize.sm,
   },
   diagCard: {
-    paddingVertical: Spacing.sm,
+    marginTop: Spacing.sm,
+    paddingVertical: Spacing.xs,
+    paddingHorizontal: Spacing.md,
   },
   rawRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    paddingVertical: 6,
-    paddingHorizontal: Spacing.xs,
+    alignItems: 'center',
+    paddingVertical: 9,
   },
   rawKey: {
     fontFamily: Typography.fontFamily.mono,
     fontSize: Typography.fontSize.xs,
   },
   rawVal: {
-    fontFamily: Typography.fontFamily.mono,
+    fontFamily: Typography.fontFamily.monoMedium,
     fontSize: Typography.fontSize.xs,
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
+    textAlign: 'right',
+    marginLeft: Spacing.sm,
   },
 });

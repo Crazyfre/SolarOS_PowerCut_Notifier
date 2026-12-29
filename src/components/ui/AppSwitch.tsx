@@ -1,9 +1,9 @@
-// AppSwitch — themed Switch wrapper. One place for track/thumb colors so
-// every toggle in Settings looks identical.
+// AppSwitch — themed Switch wrapper with subtle haptic selection feedback.
 
 import React from 'react';
 import { Switch } from 'react-native';
 import { useTheme } from '../../theme';
+import { haptics } from '../../utils/haptics';
 
 interface AppSwitchProps {
   value: boolean;
@@ -13,16 +13,22 @@ interface AppSwitchProps {
 }
 
 export function AppSwitch({ value, onValueChange, accessibilityLabel, testID }: AppSwitchProps) {
-  const { colors } = useTheme();
+  const { colors, dark } = useTheme();
   return (
     <Switch
       value={value}
-      onValueChange={onValueChange}
+      onValueChange={(next) => {
+        haptics.selection();
+        onValueChange(next);
+      }}
       accessibilityLabel={accessibilityLabel}
       testID={testID}
-      trackColor={{ false: colors.glassFill, true: colors.brand }}
-      thumbColor={value ? colors.textInverse : colors.textDisabled}
-      ios_backgroundColor={colors.glassFill}
+      trackColor={{
+        false: dark ? colors.surface3 : colors.borderStrong,
+        true: colors.brand,
+      }}
+      thumbColor={value ? '#FFFFFF' : dark ? colors.textSecondary : '#FFFFFF'}
+      ios_backgroundColor={dark ? colors.surface3 : colors.borderStrong}
     />
   );
 }

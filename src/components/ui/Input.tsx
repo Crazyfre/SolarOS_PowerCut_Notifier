@@ -1,5 +1,5 @@
-// Input — themed TextInput on surface2 with a real focus state
-// (brand ring). Unit suffix support for tariff/capacity fields.
+// Input — themed TextInput on recessed surface2 well with crisp gold focus ring.
+// Supports unit suffixes and trailing interactive accessories (e.g. password eye toggle).
 
 import React, { useState } from 'react';
 import { View, Text, TextInput, StyleSheet, TextInputProps, ViewStyle, StyleProp } from 'react-native';
@@ -8,18 +8,19 @@ import { useTheme, Typography, Spacing, BorderRadius } from '../../theme';
 interface InputProps extends TextInputProps {
   label?: string;
   unit?: string;
+  rightAccessory?: React.ReactNode;
   /** fixed width for compact value inputs */
   compactWidth?: number;
   style?: StyleProp<ViewStyle>;
 }
 
-export function Input({ label, unit, compactWidth, style, ...inputProps }: InputProps) {
+export function Input({ label, unit, rightAccessory, compactWidth, style, ...inputProps }: InputProps) {
   const { colors } = useTheme();
   const [focused, setFocused] = useState(false);
 
   const container: ViewStyle = focused
     ? {
-        backgroundColor: colors.surface2,
+        backgroundColor: colors.surface1,
         borderColor: colors.brand,
         borderWidth: 1.5,
       }
@@ -51,6 +52,7 @@ export function Input({ label, unit, compactWidth, style, ...inputProps }: Input
         {unit ? (
           <Text style={[styles.unit, { color: colors.textSecondary }]}>{unit}</Text>
         ) : null}
+        {rightAccessory ? <View style={styles.accessory}>{rightAccessory}</View> : null}
       </View>
     </View>
   );
@@ -60,18 +62,19 @@ const styles = StyleSheet.create({
   label: {
     fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.xs,
-    marginBottom: Spacing.xs,
+    marginBottom: 6,
   },
   field: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderRadius: BorderRadius.md,
+    borderRadius: BorderRadius.lg,
     paddingHorizontal: Spacing.base,
-    minHeight: 44,
+    minHeight: 48,
   },
   compactField: {
-    minHeight: 40,
-    paddingHorizontal: Spacing.sm,
+    minHeight: 42,
+    borderRadius: BorderRadius.md,
+    paddingHorizontal: Spacing.sm + 2,
   },
   input: {
     flex: 1,
@@ -83,6 +86,9 @@ const styles = StyleSheet.create({
   unit: {
     fontFamily: Typography.fontFamily.monoMedium,
     fontSize: Typography.fontSize.xs,
+    marginLeft: Spacing.xs,
+  },
+  accessory: {
     marginLeft: Spacing.xs,
   },
 });

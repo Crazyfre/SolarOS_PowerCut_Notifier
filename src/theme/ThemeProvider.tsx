@@ -1,39 +1,80 @@
 // SolarGuard Design System — ThemeProvider
-// Reads settings.amoledTheme from AppContext and exposes the resolved
-// AppTheme through useTheme(). Screens never read `amoledTheme` directly
-// or apply background overrides themselves.
+// Resolves settings.themeMode ('system' | 'light' | 'dark' | 'amoled') with
+// legacy fallback to settings.amoledTheme, plus a live preview override so
+// Settings can preview themes instantaneously before saving.
 
-import React, { createContext, useContext, useMemo } from 'react';
-import { StatusBar } from 'react-native';
-import { AppTheme } from './types';
+import React, { createContext, useContext, useMemo, useState, useEffect } from 'react';
+import { StatusBar, useColorScheme } from 'react-native';
+import type { AppTheme, ThemeMode } from './types';
+import { lightTheme } from './light';
 import { darkTheme } from './dark';
 import { amoledTheme } from './amoled';
 import { useApp } from '../context/AppContext';
 
+interface ThemeControlValue {
+  mode: ThemeMode;
+  resolved: AppTheme['name'];
+  setPreviewMode: (mode: ThemeMode | null) => void;
+}
+
 const ThemeContext = createContext<AppTheme>(darkTheme);
+const ThemeControlContext = createContext<ThemeControlValue>({
+  mode: 'system',
+  resolved: 'light',
+  setPreviewMode: () => {},
+});
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const { settings } = useApp();
-  const isAmoled = settings?.amoledTheme ?? false;
+  const systemScheme = useColorScheme();
+  const [previewMode, setPreviewMode] = useState<ThemeMode | null>(null);
 
-  const theme = useMemo(() => (isAmoled ? amoledTheme : darkTheme), [isAmoled]);
+  const persistedMode: ThemeMode = settings?.themeMode
+    ? settings.themeMode
+    : settings?.amoledTheme
+      ? 'amoled'
+      : 'system';
+
+  // Clear preview once persisted settings match
+  useEffect(() => {
+    setPreviewMode(null);
+  }, [persistedMode]);
+
+  const effectiveMode: ThemeMode = previewMode ?? persistedMode;
+
+  const theme = useMemo<AppTheme>(() => {
+    if (effectiveMode === 'light') return lightTheme;
+    if (effectiveMode === 'dark') return darkTheme;
+    if (effectiveMode === 'amoled') return amoledTheme;
+    return systemScheme === 'dark' ? darkTheme : lightTheme;
+  }, [effectiveMode, systemScheme]);
+
+  const control = useMemo<ThemeControlValue>(
+    () => ({
+      mode: effectiveMode,
+      resolved: theme.name,
+      setPreviewMode,
+    }),
+    [effectiveMode, theme.name],
+  );
 
   return (
     <ThemeContext.Provider value={theme}>
-      {/*
-        One declarative StatusBar for the whole app — replaces the
-        per-screen imperative ones (which only 2 of 6 screens set and none
-        updated on AMOLED toggles).
-      */}
-      <StatusBar
-        barStyle="light-content"
-        backgroundColor={theme.colors.background}
-      />
-      {children}
+      <ThemeControlContext.Provider value={control}>
+        <StatusBar
+          barStyle={theme.dark ? 'light-content' : 'dark-content'}
+          backgroundColor={theme.colors.background}
+        />
+        {children}
+      </ThemeControlContext.Provider>
     </ThemeContext.Provider>
   );
 }
 
 export function useTheme(): AppTheme {
   return useContext(ThemeContext);
+}
+
+export function useThemeControl(): ThemeControlValue {
+  return useContext(ThemeControlContext);
 }

@@ -1,5 +1,8 @@
-// Card — surface1 container. Neutral by default; elevation comes from the
-// theme's surface ramp, glow only via the `glow` prop (energized states).
+// Card — elevated porcelain (Daylight) or luminous slate (Twilight) container.
+// Variants break SaaS-card monotony:
+//   default — standard grouped panel (radius 20)
+//   stage   — sculpted hero instrument stage (radius 28, stronger lift)
+//   subtle  — recessed surface2 container without shadow
 
 import React from 'react';
 import { View, StyleSheet, ViewStyle, StyleProp } from 'react-native';
@@ -8,23 +11,34 @@ import { useTheme, Spacing, BorderRadius } from '../../theme';
 interface CardProps {
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
+  variant?: 'default' | 'stage' | 'subtle';
   /** Reserved for energized states (LIVE outage cards, alarm banners) */
   glowColor?: string;
   testID?: string;
 }
 
-export function Card({ children, style, glowColor, testID }: CardProps) {
-  const theme = useTheme();
-  const { colors, shadows } = theme;
+export function Card({ children, style, variant = 'default', glowColor, testID }: CardProps) {
+  const { colors, shadows } = useTheme();
+
+  const radius = variant === 'stage' ? BorderRadius.stage : BorderRadius.card;
+  const bg = variant === 'subtle' ? colors.surface2 : colors.surface1;
+  const shadow = glowColor
+    ? shadows.glow(glowColor)
+    : variant === 'stage'
+      ? shadows.raised
+      : variant === 'subtle'
+        ? {}
+        : shadows.card;
 
   const dynamic: ViewStyle = {
-    backgroundColor: colors.surface1,
+    backgroundColor: bg,
     borderColor: colors.border,
-    ...(glowColor ? shadows.glow(glowColor) : shadows.card),
+    borderRadius: radius,
+    ...(shadow as ViewStyle),
   };
 
   return (
-    <View style={[styles.card, dynamic, style]} testID={testID}>
+    <View style={[styles.card, variant === 'stage' && styles.stage, dynamic, style]} testID={testID}>
       {children}
     </View>
   );
@@ -32,9 +46,11 @@ export function Card({ children, style, glowColor, testID }: CardProps) {
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: BorderRadius.xl,
     borderWidth: 1,
     padding: Spacing.base,
     overflow: 'hidden',
+  },
+  stage: {
+    padding: Spacing.lg,
   },
 });

@@ -1,15 +1,20 @@
-// UI primitives barrel — the component library entry point.
-
-export { Card } from './Card';
 export { Button } from './Button';
-export { Badge, BadgeTone } from './Badge';
+export { Card } from './Card';
+export { Badge } from './Badge';
+export type { BadgeTone } from './Badge';
 export { StatusDot } from './StatusDot';
-export { Banner, BannerVariant, BannerAction } from './Banner';
-export { SectionHeader } from './SectionHeader';
-export { ScreenHeader, HeaderAction } from './ScreenHeader';
-export { SettingRow, RowDivider } from './SettingRow';
-export { SegmentedControl } from './SegmentedControl';
-export { AppSwitch } from './AppSwitch';
+export { Banner } from './Banner';
+export type { BannerVariant, BannerAction } from './Banner';
 export { Gauge, GaugeReadout } from './Gauge';
+export { ScreenHeader, HeaderAction } from './ScreenHeader';
+export { SectionHeader } from './SectionHeader';
+export type { SectionIconTone } from './SectionHeader';
+export { SegmentedControl } from './SegmentedControl';
+export { SettingRow, RowDivider } from './SettingRow';
+export { AppSwitch } from './AppSwitch';
 export { Input } from './Input';
-export { Sheet, SheetRowProps } from './Sheet';
+export { Sheet } from './Sheet';
+export type { SheetRowProps } from './Sheet';
+export { HorizonAura } from './HorizonAura';
+export type { AuraTone } from './HorizonAura';
+export { RadiusSlider } from './RadiusSlider';

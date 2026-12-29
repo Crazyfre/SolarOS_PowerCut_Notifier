@@ -1,8 +1,8 @@
 // SolarGuard Design System — Typography
 // Fonts are loaded at the App root via useFonts (see App.tsx).
 // Space Grotesk: display/headlines/hero numerals (instrument identity)
-// Inter: body, labels, controls (readability workhorse)
-// IBM Plex Mono: telemetry values, timers, diagnostics (tabular data)
+// Inter: body, sentence-case section titles, controls (readability workhorse)
+// IBM Plex Mono: live telemetry values, timers, diagnostics (tabular data only)
 
 import { Inter_400Regular } from '@expo-google-fonts/inter/400Regular';
 import { Inter_500Medium } from '@expo-google-fonts/inter/500Medium';
@@ -13,7 +13,6 @@ import { SpaceGrotesk_700Bold } from '@expo-google-fonts/space-grotesk/700Bold';
 import { IBMPlexMono_400Regular } from '@expo-google-fonts/ibm-plex-mono/400Regular';
 import { IBMPlexMono_500Medium } from '@expo-google-fonts/ibm-plex-mono/500Medium';
 
-// Raw font modules to load with useFonts
 export const FontResources = {
   'Inter-Regular': Inter_400Regular,
   'Inter-Medium': Inter_500Medium,
@@ -32,55 +31,56 @@ export const Typography = {
     semiBold: 'Inter-SemiBold',
     bold: 'Inter-Bold',
 
-    // Display face — wordmark, screen titles, hero numerals
     display: 'Grotesk-Medium',
     displayBold: 'Grotesk-Bold',
 
-    // Data face — telemetry, timers, diagnostics
     mono: 'PlexMono-Regular',
     monoMedium: 'PlexMono-Medium',
   },
 
   fontSize: {
-    xs: 11,
-    sm: 13,
+    xs: 12,
+    sm: 13.5,
     base: 15,
     lg: 17,
     xl: 20,
-    '2xl': 24,
-    '3xl': 30,
-    '4xl': 36,
+    '2xl': 25,
+    '3xl': 32,
+    '4xl': 40,
     '5xl': 48,
   },
 
-  // Multipliers — pair with fontSize: Math.round(size * x)
   lineHeight: {
-    tight: 1.2,
+    tight: 1.18,
     normal: 1.45,
-    relaxed: 1.7,
+    relaxed: 1.65,
   },
 
-  // Letter tracking presets
   tracking: {
-    tight: -0.5,
+    tight: -0.6,
     normal: 0,
-    label: 0.6, // for uppercase micro-labels
-    wide: 1.2, // for badges / LIVE indicators
+    label: 0.15,
+    wide: 0.6,
   },
 };
 
-// Shared text style presets — use these instead of hand-rolled styles.
 export const TextStyles = {
-  // Micro-label: section headers, card captions
+  // Calm sentence-case section label (replaces noisy ALL-CAPS chrome)
   label: {
     fontFamily: Typography.fontFamily.semiBold,
-    fontSize: Typography.fontSize.xs,
-    letterSpacing: Typography.tracking.label,
-    textTransform: 'uppercase' as const,
+    fontSize: Typography.fontSize.sm,
+    letterSpacing: -0.1,
   },
-  // Live data numerals — keep tabular so values don't jitter
+  // Live telemetry numerals — tabular so values never jitter
   numeric: {
     fontFamily: Typography.fontFamily.monoMedium,
+    fontVariant: ['tabular-nums'] as const,
+  },
+  // Hero instrument figures (SoC %, monthly savings)
+  heroFigure: {
+    fontFamily: Typography.fontFamily.displayBold,
+    fontSize: Typography.fontSize['4xl'],
+    letterSpacing: -1.2,
     fontVariant: ['tabular-nums'] as const,
   },
 };

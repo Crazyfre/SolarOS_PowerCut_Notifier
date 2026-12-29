@@ -1,6 +1,6 @@
 // SolarGuard Design System — shared scales
-// Spacing stays a pure 4pt grid. Radius tightens cards to 16 for a
-// crisper, instrument-like feel.
+// Pure 4pt spacing grid + hierarchical corner radius ramp:
+//   stage (28) > card (20) > md/lg controls (10-14) > pills (9999)
 
 export const Spacing = {
   xs: 4,
@@ -19,10 +19,12 @@ export const BorderRadius = {
   sm: 6,
   md: 10,
   lg: 14,
-  xl: 16,
+  xl: 18,
+  card: 20,
   '2xl': 24,
+  stage: 28,
   full: 9999,
 };
 
 // Standard horizontal page gutter for all screens.
-export const PAGE_GUTTER = Spacing.xl; // 24
+export const PAGE_GUTTER = Spacing.lg; // 20 — crisp edge breathing room without squishing content

@@ -1,5 +1,8 @@
 import 'react-native-gesture-handler';
 import { registerRootComponent } from 'expo';
+import { AppLogger } from './src/services/appLogger';
+
+AppLogger.install();
 
 import App from './App';
 

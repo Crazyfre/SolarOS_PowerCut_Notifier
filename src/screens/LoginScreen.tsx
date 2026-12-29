@@ -1,3 +1,7 @@
+// LoginScreen — Minimal, confident hardware companion onboarding.
+// Warm sunlit HorizonAura, bespoke SolarEmblem, recessed inputs with password
+// visibility toggle, inline button loading (zero height jump), no filler pills.
+
 import React, { useState } from 'react';
 import {
   View,
@@ -6,46 +10,43 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  ActivityIndicator,
+  Pressable,
 } from 'react-native';
-import { useTheme, Typography, Spacing, PAGE_GUTTER } from '../theme';
+import { useTheme, Typography, Spacing, PAGE_GUTTER, BorderRadius } from '../theme';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { loginWithPassword } from '../api/auth';
 import { fetchStations } from '../api/solar';
 import { useApp } from '../context/AppContext';
 import { requestNotificationPermissions } from '../services/notifications';
-import { Button, Input, Sheet, SheetRowProps, Badge } from '../components/ui';
+import { Button, HorizonAura, Input, Sheet, SheetRowProps } from '../components/ui';
 import {
-  SunMedium,
+  Building2,
+  Eye,
+  EyeOff,
+  House,
+  Lock,
   TriangleAlert,
   Zap,
-  Lock,
-  Battery,
-  ChartColumn,
-  Bell,
-  House,
-  Building2,
-  Check,
 } from '../components/icons';
+import { SolarEmblem } from '../components/icons/solar';
+import { haptics } from '../utils/haptics';
 
 interface Station {
   id: string;
   name: string;
 }
 
-// ─── Login Screen ─────────────────────────────────────────────────────────────
-
 export function LoginScreen() {
   const { login } = useApp();
-  const { colors } = useTheme();
+  const { colors, shadows } = useTheme();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingStep, setLoadingStep] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  // Station picker state
   const [pendingStations, setPendingStations] = useState<Station[]>([]);
   const [pendingTokens, setPendingTokens] = useState<{
     access_token: string;
@@ -55,33 +56,31 @@ export function LoginScreen() {
   } | null>(null);
   const [showPicker, setShowPicker] = useState(false);
 
-  // ─── Complete login after station is selected ────────────────────────────
-
   const completeLogin = async (
     tokens: NonNullable<typeof pendingTokens>,
-    stationId: string
+    stationId: string,
   ) => {
     setShowPicker(false);
     setIsLoading(true);
     setLoadingStep('Setting up…');
     try {
-      // Permission setup is optional; a platform failure must not prevent login.
-      await requestNotificationPermissions().catch((err) => console.warn('Notification setup unavailable:', err));
+      await requestNotificationPermissions().catch((err) =>
+        console.warn('Notification setup unavailable:', err),
+      );
       await login(tokens, stationId, email.trim());
+      haptics.success();
       setPendingTokens(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete sign in. Please try again.');
+      setError(err instanceof Error ? err.message : 'Unable to complete sign in. Try again.');
     } finally {
       setIsLoading(false);
       setLoadingStep('');
     }
   };
 
-  // ─── Main login handler ──────────────────────────────────────────────────
-
   const handleLogin = async () => {
     if (!email.trim() || !password.trim()) {
-      setError('Please enter your email and password.');
+      setError('Enter both your email and password.');
       return;
     }
 
@@ -89,17 +88,14 @@ export function LoginScreen() {
     setError(null);
 
     try {
-      setLoadingStep('Authenticating…');
+      setLoadingStep('Signing in…');
       const tokens = await loginWithPassword(email.trim(), password);
 
-      setLoadingStep('Finding your station…');
+      setLoadingStep('Finding stations…');
       const stations = await fetchStations(tokens.access_token);
 
       if (stations.length === 0) {
-        setError(
-          'No stations found on your account. ' +
-          'Make sure your SolarOS account has a registered system.'
-        );
+        setError('No stations found on this account. Confirm your SolarOS account has a registered system.');
         setIsLoading(false);
         return;
       }
@@ -113,13 +109,13 @@ export function LoginScreen() {
         setShowPicker(true);
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Login failed.';
+      const msg = err instanceof Error ? err.message : 'Sign in failed.';
       if (msg.includes('401') || msg.includes('Unauthorized') || msg.toLowerCase().includes('password')) {
         setError('Incorrect email or password.');
       } else if (msg.includes('Network') || msg.includes('ECONNREFUSED')) {
-        setError('Network error. Check your internet connection.');
+        setError('Connection failed. Check your internet and try again.');
       } else if (msg === 'AUTH_REQUIRED') {
-        setError('Session expired. Please try again.');
+        setError('Session expired. Try signing in again.');
       } else {
         setError(msg);
       }
@@ -130,15 +126,15 @@ export function LoginScreen() {
   };
 
   const stationIcon = (name: string) => {
-    if (name.includes('Home')) return <House size={20} color={colors.brand} strokeWidth={2} />;
-    if (name.includes('Office')) return <Building2 size={20} color={colors.brand} strokeWidth={2} />;
-    return <Zap size={20} color={colors.brand} strokeWidth={2} />;
+    if (name.includes('Home')) return <House size={19} color={colors.brand} strokeWidth={1.85} />;
+    if (name.includes('Office')) return <Building2 size={19} color={colors.brand} strokeWidth={1.85} />;
+    return <Zap size={19} color={colors.brand} strokeWidth={1.85} />;
   };
 
   const sheetRows: SheetRowProps[] = pendingStations.map((s) => ({
     id: s.id,
     title: s.name,
-    subtitle: `ID: ${s.id}`,
+    subtitle: `Station ${s.id}`,
     icon: stationIcon(s.name),
     onPress: () => {
       if (pendingTokens) completeLogin(pendingTokens, s.id);
@@ -147,136 +143,136 @@ export function LoginScreen() {
 
   return (
     <>
-      <SafeAreaView style={[styles.root, { backgroundColor: colors.background }]}>
-        <KeyboardAvoidingView
-          style={[styles.root, { backgroundColor: colors.background }]}
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        >
-          <ScrollView
-            contentContainerStyle={styles.scroll}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
+      <View style={[styles.root, { backgroundColor: colors.background }]}>
+        <HorizonAura tone="solar" height={320} />
+
+        <SafeAreaView style={styles.root}>
+          <KeyboardAvoidingView
+            style={styles.root}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           >
-            {/* Logo / Header */}
-            <View style={styles.heroSection}>
-              <View style={styles.logoContainer}>
-                <View style={[styles.logoGlow, { backgroundColor: 'rgba(245,166,35,0.14)' }]} />
-                <SunMedium size={64} color={colors.brand} strokeWidth={1.8} />
-              </View>
-              <Text style={[styles.appName, { color: colors.textPrimary }]}>SolarGuard</Text>
-              <Text style={[styles.tagline, { color: colors.textSecondary }]}>
-                Solar Power Cut Detection & Monitoring
-              </Text>
-            </View>
-
-            {/* Login Card */}
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.surface1, borderColor: colors.border },
-              ]}
+            <ScrollView
+              contentContainerStyle={styles.scroll}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
             >
-              <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>Connect to SolarOS</Text>
-              <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
-                Sign in with your SolarOS account credentials
-              </Text>
-
-              <Input
-                label="Email Address"
-                value={email}
-                onChangeText={setEmail}
-                placeholder="you@example.com"
-                keyboardType="email-address"
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!isLoading}
-                accessibilityLabel="Email address input"
-                testID="email-input"
-                style={{ marginBottom: Spacing.base }}
-              />
-
-              <Input
-                label="Password"
-                value={password}
-                onChangeText={setPassword}
-                placeholder="••••••••"
-                placeholderTextColor={colors.textDisabled}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                editable={!isLoading}
-                accessibilityLabel="Password input"
-                testID="password-input"
-              />
-
-              {/* Error */}
-              {error ? (
+              {/* Brand Emblem & Title */}
+              <View style={styles.heroSection}>
                 <View
                   style={[
-                    styles.errorBox,
-                    { backgroundColor: colors.dangerFill, borderColor: colors.dangerBorder },
+                    styles.emblemHalo,
+                    { backgroundColor: colors.surface1, borderColor: colors.brandBorder },
+                    shadows.raised as object,
                   ]}
                 >
-                  <TriangleAlert size={16} color={colors.dangerText} strokeWidth={2} />
-                  <Text style={[styles.errorText, { color: colors.dangerText }]}>{error}</Text>
+                  <SolarEmblem size={58} />
                 </View>
-              ) : null}
+                <Text style={[styles.appName, { color: colors.textPrimary }]}>SolarGuard</Text>
+                <Text style={[styles.tagline, { color: colors.textSecondary }]}>
+                  Real-time solar telemetry & outage guard
+                </Text>
+              </View>
 
-              {/* Connect button */}
-              {isLoading ? (
-                <View style={styles.loadingRow}>
-                  <ActivityIndicator color={colors.brand} size="small" />
-                  <Text style={[styles.loadingStep, { color: colors.textSecondary }]}>{loadingStep}</Text>
-                </View>
-              ) : (
+              {/* Elevated Auth Stage Card */}
+              <View
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.surface1, borderColor: colors.border },
+                  shadows.raised as object,
+                ]}
+              >
+                <Text style={[styles.cardTitle, { color: colors.textPrimary }]}>
+                  Connect your inverter
+                </Text>
+                <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
+                  Sign in with your SolarOS account to start monitoring.
+                </Text>
+
+                <Input
+                  label="Email"
+                  value={email}
+                  onChangeText={setEmail}
+                  placeholder="you@example.com"
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isLoading}
+                  accessibilityLabel="Email address input"
+                  testID="email-input"
+                  style={{ marginBottom: Spacing.base }}
+                />
+
+                <Input
+                  label="Password"
+                  value={password}
+                  onChangeText={setPassword}
+                  placeholder="Enter your password"
+                  secureTextEntry={!showPassword}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isLoading}
+                  accessibilityLabel="Password input"
+                  testID="password-input"
+                  rightAccessory={
+                    <Pressable
+                      onPress={() => {
+                        haptics.selection();
+                        setShowPassword((prev) => !prev);
+                      }}
+                      hitSlop={10}
+                      accessibilityRole="button"
+                      accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? (
+                        <EyeOff size={18} color={colors.textSecondary} strokeWidth={1.85} />
+                      ) : (
+                        <Eye size={18} color={colors.textSecondary} strokeWidth={1.85} />
+                      )}
+                    </Pressable>
+                  }
+                />
+
+                {error ? (
+                  <View
+                    style={[
+                      styles.errorBox,
+                      { backgroundColor: colors.dangerFill, borderColor: colors.dangerBorder },
+                    ]}
+                  >
+                    <TriangleAlert size={16} color={colors.dangerText} strokeWidth={2} />
+                    <Text style={[styles.errorText, { color: colors.dangerText }]}>{error}</Text>
+                  </View>
+                ) : null}
+
                 <Button
-                  label="Connect"
+                  label="Sign in"
+                  loadingLabel={loadingStep || 'Signing in…'}
+                  loading={isLoading}
                   onPress={handleLogin}
                   icon={<Zap size={16} color={colors.textInverse} strokeWidth={2} />}
                   full
+                  style={{ marginTop: Spacing.lg }}
                   accessibilityLabel="Connect to SolarOS"
                   testID="login-button"
                 />
-              )}
 
-              <View style={styles.securityRow}>
-                <Lock size={11} color={colors.textDisabled} strokeWidth={2} />
-                <Text style={[styles.securityNote, { color: colors.textDisabled }]}>
-                  Password is SHA-256 hashed before transmission and never stored.
-                </Text>
-              </View>
-            </View>
-
-            {/* Feature pills */}
-            <View style={styles.features}>
-              {[
-                { text: 'Outage Alerts', icon: <TriangleAlert size={13} color={colors.brandBright} strokeWidth={2} /> },
-                { text: 'Battery Monitor', icon: <Battery size={13} color={colors.brandBright} strokeWidth={2} /> },
-                { text: 'Usage Insights', icon: <ChartColumn size={13} color={colors.brandBright} strokeWidth={2} /> },
-                { text: 'Instant Push', icon: <Bell size={13} color={colors.brandBright} strokeWidth={2} /> },
-              ].map((f) => (
-                <View
-                  key={f.text}
-                  style={[
-                    styles.featurePill,
-                    { backgroundColor: colors.glassFill, borderColor: colors.border },
-                  ]}
-                >
-                  {f.icon}
-                  <Text style={[styles.featurePillText, { color: colors.textSecondary }]}>{f.text}</Text>
+                <View style={styles.securityRow}>
+                  <Lock size={12} color={colors.textDisabled} strokeWidth={1.85} />
+                  <Text style={[styles.securityNote, { color: colors.textDisabled }]}>
+                    SHA-256 hashed in transit. Never stored locally.
+                  </Text>
                 </View>
-              ))}
-            </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </SafeAreaView>
+              </View>
+            </ScrollView>
+          </KeyboardAvoidingView>
+        </SafeAreaView>
+      </View>
 
-      {/* Station picker sheet */}
       {showPicker && pendingTokens ? (
         <Sheet
           visible={showPicker}
-          title="Select Your Station"
-          subtitle="Multiple stations found on your account"
+          title="Select your station"
+          subtitle="Multiple stations found on this account"
           onClose={() => {
             setShowPicker(false);
             setPendingTokens(null);
@@ -289,8 +285,6 @@ export function LoginScreen() {
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-
 const styles = StyleSheet.create({
   root: {
     flex: 1,
@@ -298,110 +292,77 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     paddingHorizontal: PAGE_GUTTER,
-    paddingVertical: Spacing['3xl'],
+    paddingVertical: Spacing['2xl'],
     justifyContent: 'center',
   },
   heroSection: {
     alignItems: 'center',
-    marginBottom: Spacing['3xl'],
+    marginBottom: Spacing['2xl'],
   },
-  logoContainer: {
-    position: 'relative',
-    marginBottom: Spacing.lg,
-    width: 96,
-    height: 96,
+  emblemHalo: {
+    width: 88,
+    height: 88,
+    borderRadius: 28,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  logoGlow: {
-    ...StyleSheet.absoluteFill,
-    borderRadius: 48,
+    marginBottom: Spacing.lg,
   },
   appName: {
     fontFamily: Typography.fontFamily.displayBold,
-    fontSize: Typography.fontSize['4xl'],
-    letterSpacing: -1,
+    fontSize: Typography.fontSize['3xl'],
+    letterSpacing: -0.9,
   },
   tagline: {
     fontFamily: Typography.fontFamily.regular,
     fontSize: Typography.fontSize.sm,
-    marginTop: Spacing.xs,
+    marginTop: 4,
     textAlign: 'center',
   },
   card: {
-    borderRadius: 20,
+    borderRadius: BorderRadius.stage,
     borderWidth: 1,
     padding: Spacing.xl,
+    width: '100%',
+    maxWidth: 440,
+    alignSelf: 'center',
   },
   cardTitle: {
     fontFamily: Typography.fontFamily.displayBold,
     fontSize: Typography.fontSize.xl,
-    marginBottom: Spacing.xs,
-    letterSpacing: -0.2,
+    letterSpacing: -0.4,
+    marginBottom: 4,
   },
   cardSubtitle: {
     fontFamily: Typography.fontFamily.regular,
     fontSize: Typography.fontSize.sm,
     marginBottom: Spacing.xl,
+    lineHeight: 20,
   },
   errorBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    borderRadius: 10,
+    borderRadius: BorderRadius.md,
     borderWidth: 1,
     padding: Spacing.md,
     marginTop: Spacing.md,
-    marginBottom: Spacing.md,
   },
   errorText: {
     fontFamily: Typography.fontFamily.medium,
     fontSize: Typography.fontSize.sm,
     flex: 1,
-    lineHeight: 17,
-  },
-  loadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-    minHeight: 44,
-    marginTop: Spacing.md,
-  },
-  loadingStep: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.sm,
+    lineHeight: 19,
   },
   securityRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    marginTop: Spacing.md,
+    gap: 6,
+    marginTop: Spacing.base,
   },
   securityNote: {
     fontFamily: Typography.fontFamily.regular,
-    fontSize: Typography.fontSize.xs,
-    textAlign: 'center',
-  },
-  features: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-    marginTop: Spacing['2xl'],
-  },
-  featurePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: 6,
-  },
-  featurePillText: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: Typography.fontSize.xs,
+    fontSize: 11.5,
   },
 });

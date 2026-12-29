@@ -1,104 +1,203 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavigationContainer } from '@react-navigation/native';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { createStackNavigator } from '@react-navigation/stack';
-import { Text, View, StyleSheet, ActivityIndicator, Platform, useWindowDimensions } from 'react-native';
-import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createStackNavigator, StackCardStyleInterpolator } from '@react-navigation/stack';
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Notifications from 'expo-notifications';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useFonts } from 'expo-font';
 
 import { AppContextProvider, useApp } from './src/context/AppContext';
 import { ThemeProvider, useTheme, FontResources, Typography } from './src/theme';
 import { LoginScreen } from './src/screens/LoginScreen';
+import { PermissionsOnboardingScreen } from './src/screens/PermissionsOnboardingScreen';
 import { DashboardScreen } from './src/screens/DashboardScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import { HomeZoneMapScreen } from './src/screens/HomeZoneMapScreen';
 import { AnalyticsScreen } from './src/screens/AnalyticsScreen';
 import { AboutScreen } from './src/screens/AboutScreen';
-import { LayoutDashboard, History, ChartColumn, SunMedium } from './src/components/icons';
-import { getTabBarLayout, MAIN_TAB_OPTIONS, MainTabParamList } from './src/navigation/tabNavigation';
+import { FloatingTabBar } from './src/components/FloatingTabBar';
+import { createSlidingTabNavigator, SlidingTabBarProps } from './src/components/SlidingTabNavigator';
+import { AppErrorBoundary } from './src/components/AppErrorBoundary';
+import { SolarEmblem } from './src/components/icons/solar';
+import { MAIN_TAB_OPTIONS } from './src/navigation/tabNavigation';
+import OutageAlarm from './modules/outage-alarm';
+
+const ONBOARDING_KEY = 'sg_permissions_onboarding_done';
 
 // Import background task definitions so they register at module load
 import './src/services/foregroundService';
 // Headless geofence ENTER/EXIT + remote background-fetch poll task definitions
 import './src/services/geofenceTasks';
 
-const Tab = createBottomTabNavigator<MainTabParamList>();
+const Tab = createSlidingTabNavigator();
 const Stack = createStackNavigator();
 
-function MainTabs() {
-  const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { fontScale } = useWindowDimensions();
+const STACK_OPEN_EASING = Easing.bezier(0.2, 0.9, 0.3, 1);
+const STACK_CLOSE_EASING = Easing.bezier(0.32, 0.72, 0.35, 1);
 
+const smoothSlideInterpolator: StackCardStyleInterpolator = ({
+  current,
+  next,
+  inverted,
+  layouts: { screen },
+}) => {
+  const progress = Animated.add(
+    current.progress.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, 1],
+      extrapolate: 'clamp',
+    }),
+    next
+      ? next.progress.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0, 1],
+          extrapolate: 'clamp',
+        })
+      : 0,
+  );
+
+  return {
+    cardStyle: {
+      opacity: current.progress.interpolate({
+        inputRange: [0, 0.35, 1],
+        outputRange: [0.88, 0.96, 1],
+        extrapolate: 'clamp',
+      }),
+      transform: [
+        {
+          translateX: Animated.multiply(
+            progress.interpolate({
+              inputRange: [0, 1, 2],
+              outputRange: [screen.width, 0, screen.width * -0.16],
+              extrapolate: 'clamp',
+            }),
+            inverted,
+          ),
+        },
+        {
+          scale: next
+            ? next.progress.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, 0.945],
+                extrapolate: 'clamp',
+              })
+            : 1,
+        },
+      ],
+    },
+    overlayStyle: {
+      opacity: current.progress.interpolate({
+        inputRange: [0, 1],
+        outputRange: [0, 0.28],
+        extrapolate: 'clamp',
+      }),
+    },
+  };
+};
+
+function MainTabs() {
   return (
     <Tab.Navigator
       {...MAIN_TAB_OPTIONS}
-      screenOptions={{
-        headerShown: false,
-        tabBarStyle: [styles.tabBar, getTabBarLayout(insets.bottom, fontScale), { backgroundColor: colors.background, borderTopColor: colors.divider }],
-        tabBarActiveTintColor: colors.brand,
-        tabBarInactiveTintColor: colors.textDisabled,
-        tabBarShowLabel: true,
-        tabBarLabelStyle: styles.tabBarLabel,
-        freezeOnBlur: true,
-      }}
+      tabBar={(props: SlidingTabBarProps) => <FloatingTabBar {...props} />}
     >
-      <Tab.Screen
-        name="Dashboard"
-        component={DashboardScreen}
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <View style={styles.tabIconWrap}>
-              {focused && <View style={[styles.tabIndicator, { backgroundColor: colors.brand }]} />}
-              <LayoutDashboard size={20} color={focused ? colors.brand : colors.textDisabled} />
-            </View>
-          ),
-          tabBarLabel: 'Dashboard',
-        }}
-      />
-      <Tab.Screen
-        name="History"
-        component={HistoryScreen}
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <View style={styles.tabIconWrap}>
-              {focused && <View style={[styles.tabIndicator, { backgroundColor: colors.brand }]} />}
-              <History size={20} color={focused ? colors.brand : colors.textDisabled} />
-            </View>
-          ),
-          tabBarLabel: 'History',
-        }}
-      />
-      <Tab.Screen
-        name="Analytics"
-        component={AnalyticsScreen}
-        options={{
-          tabBarIcon: ({ focused }) => (
-            <View style={styles.tabIconWrap}>
-              {focused && <View style={[styles.tabIndicator, { backgroundColor: colors.brand }]} />}
-              <ChartColumn size={20} color={focused ? colors.brand : colors.textDisabled} />
-            </View>
-          ),
-          tabBarLabel: 'Analytics',
-        }}
-      />
+      <Tab.Screen name="Dashboard" component={DashboardScreen} options={{ tabBarLabel: 'Overview' }} />
+      <Tab.Screen name="History" component={HistoryScreen} options={{ tabBarLabel: 'Outages' }} />
+      <Tab.Screen name="Analytics" component={AnalyticsScreen} options={{ tabBarLabel: 'Energy' }} />
     </Tab.Navigator>
+  );
+}
+
+function SplashView({ dark, bg, text, brand }: { dark: boolean; bg: string; text: string; brand: string }) {
+  return (
+    <View style={[styles.splashContainer, { backgroundColor: bg }]}>
+      <View style={styles.splashMarkWrap}>
+        <SolarEmblem size={76} color={brand} accentColor={dark ? '#FFD06B' : '#F59E0B'} />
+      </View>
+      <Text style={[styles.splashTitle, { color: text }]}>SolarGuard</Text>
+      <ActivityIndicator color={brand} size="small" style={{ marginTop: 22 }} />
+    </View>
   );
 }
 
 function AppNavigator() {
   const { isLoggedIn, isAuthLoading } = useApp();
-  const { colors } = useTheme();
+  const theme = useTheme();
+  const { colors } = theme;
+  const [onboardingChecked, setOnboardingChecked] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
 
-  if (isAuthLoading) {
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const done = await AsyncStorage.getItem(ONBOARDING_KEY);
+        if (done === 'true') {
+          if (active) setNeedsOnboarding(false);
+          return;
+        }
+        // Skip automatically if all essential permissions are already granted
+        let allGranted = false;
+        try {
+          const { status } = await Notifications.getPermissionsAsync();
+          const notifOk = status === 'granted';
+          if (Platform.OS === 'android') {
+            const batteryOk = OutageAlarm.isIgnoringBatteryOptimizations();
+            const exactOk = OutageAlarm.canScheduleExactAlarms();
+            allGranted = notifOk && batteryOk && exactOk;
+          } else {
+            allGranted = notifOk;
+          }
+        } catch {
+          allGranted = false;
+        }
+        if (allGranted) {
+          await AsyncStorage.setItem(ONBOARDING_KEY, 'true').catch(() => {});
+          if (active) setNeedsOnboarding(false);
+        } else {
+          if (active) setNeedsOnboarding(true);
+        }
+      } catch {
+        if (active) setNeedsOnboarding(false);
+      } finally {
+        if (active) setOnboardingChecked(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleOnboardingDone = () => {
+    AsyncStorage.setItem(ONBOARDING_KEY, 'true').catch(() => {});
+    setNeedsOnboarding(false);
+  };
+
+  if (isAuthLoading || !onboardingChecked) {
     return (
-      <View style={[styles.splashContainer, { backgroundColor: colors.background }]}>
-        <SunMedium size={72} color={colors.brand} style={{ marginBottom: 16 }} />
-        <Text style={[styles.splashTitle, { color: colors.textPrimary }]}>SolarGuard</Text>
-        <ActivityIndicator color={colors.brand} size="large" style={{ marginTop: 20 }} />
-      </View>
+      <SplashView
+        dark={theme.dark}
+        bg={colors.background}
+        text={colors.textPrimary}
+        brand={colors.brand}
+      />
     );
+  }
+
+  if (needsOnboarding) {
+    return <PermissionsOnboardingScreen onDone={handleOnboardingDone} />;
   }
 
   if (!isLoggedIn) {
@@ -108,7 +207,7 @@ function AppNavigator() {
   return (
     <NavigationContainer
       theme={{
-        dark: true,
+        dark: theme.dark,
         colors: {
           primary: colors.brand,
           background: colors.background,
@@ -126,13 +225,48 @@ function AppNavigator() {
       }}
     >
       <Stack.Navigator
+        detachInactiveScreens={false}
         screenOptions={{
           headerShown: false,
-          animation: Platform.OS === 'android' ? 'none' : 'default',
+          gestureEnabled: true,
+          gestureVelocityImpact: 0.45,
+          cardOverlayEnabled: true,
+          cardStyle: { backgroundColor: colors.background },
+          cardStyleInterpolator: smoothSlideInterpolator,
+          transitionSpec: {
+            open: {
+              animation: 'timing',
+              config: { duration: 380, easing: STACK_OPEN_EASING },
+            },
+            close: {
+              animation: 'timing',
+              config: { duration: 300, easing: STACK_CLOSE_EASING },
+            },
+          },
         }}
       >
         <Stack.Screen name="MainTabs" component={MainTabs} />
-        <Stack.Screen name="Settings" component={SettingsScreen} />
+        <Stack.Screen
+          name="Settings"
+          component={SettingsScreen}
+          options={{
+            transitionSpec: {
+              open: {
+                animation: 'timing',
+                config: { duration: 290, easing: STACK_OPEN_EASING },
+              },
+              close: {
+                animation: 'timing',
+                config: { duration: 240, easing: STACK_CLOSE_EASING },
+              },
+            },
+          }}
+        />
+        <Stack.Screen
+          name="HomeZoneMap"
+          component={HomeZoneMapScreen}
+          options={{ gestureResponseDistance: 24 }}
+        />
         <Stack.Screen name="About" component={AboutScreen} />
       </Stack.Navigator>
     </NavigationContainer>
@@ -140,16 +274,18 @@ function AppNavigator() {
 }
 
 export default function App() {
-  // Load bundled fonts first; a font failure must not block startup.
+  const scheme = useColorScheme();
   const [fontsLoaded, fontError] = useFonts(FontResources);
 
   if (!fontsLoaded && !fontError) {
+    const isDark = scheme === 'dark';
     return (
-      <View style={styles.splashContainer}>
-        <SunMedium size={72} color="#F5A623" style={{ marginBottom: 16 }} />
-        <Text style={styles.splashTitle}>SolarGuard</Text>
-        <ActivityIndicator color="#F5A623" size="large" style={{ marginTop: 20 }} />
-      </View>
+      <SplashView
+        dark={isDark}
+        bg={isDark ? '#0E1420' : '#F4F7FA'}
+        text={isDark ? '#F3F6FB' : '#0F172A'}
+        brand={isDark ? '#F7B033' : '#D9820B'}
+      />
     );
   }
 
@@ -158,7 +294,9 @@ export default function App() {
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <AppContextProvider>
           <ThemeProvider>
-            <AppNavigator />
+            <AppErrorBoundary>
+              <AppNavigator />
+            </AppErrorBoundary>
           </ThemeProvider>
         </AppContextProvider>
       </SafeAreaProvider>
@@ -169,37 +307,15 @@ export default function App() {
 const styles = StyleSheet.create({
   splashContainer: {
     flex: 1,
-    backgroundColor: '#0B0F1A',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  splashMarkWrap: {
+    marginBottom: 16,
   },
   splashTitle: {
     fontFamily: 'Grotesk-Bold',
-    fontSize: 36,
-    color: '#F2F5FA',
-    letterSpacing: -1,
-  },
-  tabBar: {
-    borderTopWidth: 1,
-    paddingTop: 8,
-  },
-  tabBarLabel: {
-    fontFamily: Typography.fontFamily.medium,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  tabIconWrap: {
-    width: 44,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  // Instrument-panel indicator bar over the active tab
-  tabIndicator: {
-    position: 'absolute',
-    top: -8,
-    width: 24,
-    height: 2.5,
-    borderRadius: 2,
+    fontSize: 32,
+    letterSpacing: -0.9,
   },
 });

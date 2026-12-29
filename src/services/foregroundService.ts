@@ -16,13 +16,40 @@ const NOTIFICATION_ID = 'solarguard_monitoring';
 interface ServiceRun {
   cancelled: boolean;
   geofenced: boolean;
+  skipInitialVerify: boolean;
   outsideSamples: number;
   segmentStart: number | null;
   wake?: () => void;
+  loopPromise: Promise<void> | null;
+  runnerDone: Promise<void>;
+  releaseRunner: () => void;
 }
 let activeRun: ServiceRun | null = null;
 let operations: Promise<void> = Promise.resolve();
 const isCurrent = (run: ServiceRun) => activeRun === run && !run.cancelled;
+
+function createRun(geofenced: boolean, skipInitialVerify: boolean): ServiceRun {
+  let released = false;
+  let resolveRunner!: () => void;
+  const runnerDone = new Promise<void>((resolve) => { resolveRunner = resolve; });
+  return {
+    cancelled: false,
+    geofenced,
+    skipInitialVerify,
+    outsideSamples: 0,
+    segmentStart: !geofenced && isDataSyncBudgetEnforced() ? Date.now() : null,
+    loopPromise: null,
+    runnerDone,
+    releaseRunner: () => {
+      if (released) return;
+      released = true;
+      resolveRunner();
+    },
+  };
+}
+
+const formatStatus = (telemetry: { gridRelayStatus: string; pvPower?: number; batterySoc: number }) =>
+  `${telemetry.gridRelayStatus === 'on' ? 'Grid Connected' : 'Grid OFFLINE'} · Solar: ${telemetry.pvPower ?? 0}W · Battery: ${telemetry.batterySoc}%`;
 
 function serialize(action: () => Promise<void>): Promise<void> {
   const pending = operations.then(action);
@@ -79,6 +106,9 @@ async function stopCurrentService(): Promise<void> {
     run.cancelled = true;
     run.wake?.();
     activeRun = null;
+    // Settle Notifee's runner promise first so ForegroundService.a/b reset via
+    // stopForeground() even when background stopService() skips onStartCommand.
+    run.releaseRunner();
     await recordSegment(run);
     run.segmentStart = null;
   }
@@ -86,9 +116,7 @@ async function stopCurrentService(): Promise<void> {
   await notifee.stopForegroundService();
 }
 
-notifee.registerForegroundService(async () => {
-  const run = activeRun;
-  if (!run || run.cancelled) return;
+async function runMonitoringLoop(run: ServiceRun): Promise<void> {
   try {
     while (isCurrent(run)) {
       let stopAfterCycle = false;
@@ -104,6 +132,10 @@ notifee.registerForegroundService(async () => {
           // Unknown must remain siren-capable until a confirmed EXIT.
           if (geo.inside === false) {
             stopAfterCycle = true;
+          } else if (run.skipInitialVerify) {
+            // Fresh Play Services ENTER just confirmed home zone; fetch immediately
+            // so the notification does not stall on an extra GPS fix.
+            run.skipInitialVerify = false;
           } else {
             const verified = await verifyInsideZone(settings.homeZone);
             if (!isCurrent(run)) break;
@@ -137,8 +169,7 @@ notifee.registerForegroundService(async () => {
         await detectAndAlert(telemetry, settings, { remote: stopAfterCycle || outside });
         if (!isCurrent(run)) break;
         stopAfterCycle ||= outside;
-        await displayStatus(run,
-          `${telemetry.gridRelayStatus === 'on' ? 'Grid Connected' : 'Grid OFFLINE'} · Solar: ${telemetry.pvPower ?? 0}W · Battery: ${telemetry.batterySoc}%`);
+        await displayStatus(run, formatStatus(telemetry));
         const refresh = settings.refreshIntervalMinutes;
         const delay = (Number.isFinite(refresh) ? Math.max(1, refresh) : 5) * 60_000;
         const now = Date.now();
@@ -146,10 +177,13 @@ notifee.registerForegroundService(async () => {
         await updateDiagnostic('sg_fs_last_poll', String(now));
         await updateDiagnostic('sg_fs_next_poll', String(now + delay));
         await updateDiagnostic('sg_fs_state', stopAfterCycle ? 'Remote / Stopping' : 'Waiting for Next Poll');
+        console.log(`[ForegroundService] Poll OK (${telemetry.gridRelayStatus}, ${telemetry.batterySoc}%, remote=${stopAfterCycle}).`);
         if (!stopAfterCycle) await sleep(run, delay);
       } catch (error) {
         if (!isCurrent(run)) break;
         const auth = error instanceof Error && error.message === 'AUTH_REQUIRED';
+        const msg = error instanceof Error ? error.message : String(error);
+        console.log(`[ForegroundService] Poll failed (${auth ? 'AUTH_REQUIRED' : msg}).`);
         await updateDiagnostic('sg_fs_state', 'Error / Retrying');
         await updateDiagnostic('sg_fs_last_result', auth ? 'Authentication Error' : 'API / Network Error');
         try { await displayStatus(run, auth ? 'Monitoring Paused · Login Required' : 'Monitoring Active · Connection Issue'); }
@@ -169,7 +203,28 @@ notifee.registerForegroundService(async () => {
     if (isCurrent(run)) {
       try { await stopCurrentService(); } catch (error) { console.warn('[ForegroundService] Stop failed:', error); }
     }
+    run.releaseRunner();
   }
+}
+
+function ensureLoopStarted(run: ServiceRun): Promise<void> {
+  if (run.loopPromise || !isCurrent(run)) return run.loopPromise ?? Promise.resolve();
+  console.log(`[ForegroundService] Loop started (geofenced=${run.geofenced}, skipInitialVerify=${run.skipInitialVerify}).`);
+  run.loopPromise = runMonitoringLoop(run);
+  return run.loopPromise;
+}
+
+// Acknowledge background notification events so Notifee stops logging missing-handler
+// warnings when the geofence task starts monitoring in the background.
+notifee.onBackgroundEvent(async () => {});
+
+notifee.registerForegroundService(async () => {
+  const run = activeRun;
+  if (!run || run.cancelled) return;
+  const alreadyStarted = run.loopPromise !== null;
+  console.log(`[ForegroundService] Native runner attached (loopAlreadyStarted=${alreadyStarted}).`);
+  ensureLoopStarted(run);
+  await run.runnerDone;
 });
 
 export const ForegroundServiceManager = {
@@ -189,16 +244,33 @@ export const ForegroundServiceManager = {
       }
       await notifee.createChannel({ id: MONITORING_CHANNEL_ID, name: 'SolarGuard Monitoring Service', importance: AndroidImportance.DEFAULT });
       if (reason === 'user') await notifee.requestPermission();
-      const run: ServiceRun = { cancelled: false, geofenced, outsideSamples: 0,
-        segmentStart: !geofenced && isDataSyncBudgetEnforced() ? Date.now() : null };
+      const run = createRun(geofenced, reason === 'geofence-enter');
       activeRun = run;
       try { await displayStatus(run, 'Connecting to SolarOS...'); }
-      catch (error) { if (activeRun === run) activeRun = null; run.cancelled = true; throw error; }
+      catch (error) {
+        if (activeRun === run) activeRun = null;
+        run.cancelled = true;
+        run.releaseRunner();
+        throw error;
+      }
+      // Start polling immediately instead of waiting solely on Notifee's
+      // ForegroundServiceEvent (which has a 500ms delay and is skipped if
+      // Notifee's static ForegroundService.a stayed set after a background stop).
+      ensureLoopStarted(run);
     });
+  },
+  reportTelemetry(telemetry: { gridRelayStatus: string; pvPower?: number; batterySoc: number }, remote = false): void {
+    const run = activeRun;
+    if (!run || !isCurrent(run) || (run.geofenced && remote)) return;
+    displayStatus(run, formatStatus(telemetry)).catch(() => {});
   },
   stopService(): Promise<void> {
     // Invalidate immediately, including while a network request is awaiting.
-    if (activeRun) { activeRun.cancelled = true; activeRun.wake?.(); }
+    if (activeRun) {
+      activeRun.cancelled = true;
+      activeRun.wake?.();
+      activeRun.releaseRunner();
+    }
     if (Platform.OS !== 'android') return Promise.resolve();
     return serialize(stopCurrentService);
   },

@@ -5,15 +5,17 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { getTabSwipeEdgeInsets, getTabSwipeTarget, MainTabParamList } from '../navigation/tabNavigation';
+import { useInsideTabPager } from '../navigation/TabPagerContext';
 
 /** Wrap page content inside the tab navigator; headers and tab buttons stay outside. */
 export function TabSwipeRegion({ children }: { children: React.ReactNode }) {
+  const insidePager = useInsideTabPager();
   const navigation = useNavigation<BottomTabNavigationProp<MainTabParamList>>();
   const focused = useIsFocused();
   const edges = getTabSwipeEdgeInsets(useSafeAreaInsets());
   const swipe = useMemo(() => Gesture.Pan()
     .runOnJS(true)
-    .enabled(focused)
+    .enabled(!insidePager && focused)
     .activeOffsetX([-20, 20])
     .failOffsetY([-16, 16])
     .maxPointers(1)
@@ -23,7 +25,11 @@ export function TabSwipeRegion({ children }: { children: React.ReactNode }) {
       // This is the initialized TAB state, including on the very first swipe.
       const target = getTabSwipeTarget(navigation.getState(), event.translationX, event.translationY, I18nManager.isRTL);
       if (target) navigation.jumpTo(target);
-    }), [navigation, focused, edges.left, edges.right]);
+    }), [navigation, insidePager, focused, edges.left, edges.right]);
+
+  if (insidePager) {
+    return <View style={styles.content}>{children}</View>;
+  }
 
   return (
     <GestureDetector gesture={swipe}>

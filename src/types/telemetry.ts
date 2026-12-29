@@ -116,6 +116,8 @@ export interface HomeZone {
  */
 export type MonitoringMode = 'always' | 'geofenced';
 
+export type ThemeMode = 'system' | 'light' | 'dark' | 'amoled';
+
 export interface AppSettings {
   alarmDurationSeconds: number;        // 5, 10, 15, 30 seconds
   useAlarmSound: boolean;              // true = alarm.wav, false = default system sound
@@ -136,11 +138,14 @@ export interface AppSettings {
   quietHoursEnd: string;               // HH:MM format
   quietHoursEnabled: boolean;
   amoledTheme: boolean;
+  themeMode?: ThemeMode;
   foregroundServiceEnabled: boolean;
 
   // V3 additions — location-aware monitoring
   monitoringMode: MonitoringMode;
   homeZone: HomeZone | null;
+  /** true = keep WorkManager ~15m remote polling (silent alerts, no siren) while outside home zone; false = pause everything until ENTER */
+  remotePollingEnabled?: boolean;
   /** true = keep legacy always-on behavior when no zone is configured */
   homeZoneFallbackAlways?: boolean;
 

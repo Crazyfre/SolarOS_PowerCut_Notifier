@@ -1,60 +1,70 @@
 // SolarGuard Design System — AMOLED palette
-// Pure black base for OLED panels. Shadows die on pure black, so elevation
-// is carried by border strength and slightly-tinted near-black surfaces.
+// Pure black base for OLED panels. Elevation is carried by crisp hairlines
+// and subtly-lifted obsidian surfaces.
 
-import type { ThemeColors, ThemeMotion, ThemeShadows } from './types';
+import type { ThemeColors, ThemeShadows } from './types';
 import { motion } from './dark';
 
 const colors: ThemeColors = {
   background: '#000000',
-  surface1: '#0C1017', // barely-tinted, never pure white lift
-  surface2: '#131926',
-  surface3: '#1B2334',
+  surface1: '#0B0F17',
+  surface2: '#131A26',
+  surface3: '#1B2436',
 
-  border: 'rgba(255, 255, 255, 0.10)',
-  borderStrong: 'rgba(255, 255, 255, 0.18)',
-  divider: 'rgba(255, 255, 255, 0.07)',
+  border: 'rgba(255, 255, 255, 0.11)',
+  borderStrong: 'rgba(255, 255, 255, 0.19)',
+  divider: 'rgba(255, 255, 255, 0.08)',
 
-  textPrimary: '#F2F5FA',
-  textSecondary: '#98A4BA',
+  textPrimary: '#F3F6FB',
+  textSecondary: '#8E9DB5',
   textDisabled: '#59657E',
   textInverse: '#0A0A0A',
 
-  brand: '#F5A623',
-  brandBright: '#FCC24D',
-  brandDim: '#B27A1D',
+  brand: '#F7B033',
+  brandBright: '#FFD06B',
+  brandDim: '#B87C16',
+  brandFill: 'rgba(247, 176, 51, 0.14)',
+  brandBorder: 'rgba(247, 176, 51, 0.36)',
 
-  success: '#24C77F',
-  successText: '#4AD79B',
-  successFill: 'rgba(36, 199, 127, 0.10)',
-  successBorder: 'rgba(36, 199, 127, 0.35)',
+  success: '#2BD48F',
+  successText: '#55E4A9',
+  successFill: 'rgba(43, 212, 143, 0.11)',
+  successBorder: 'rgba(43, 212, 143, 0.36)',
 
-  warning: '#F08A3C',
-  warningText: '#F5A564',
-  warningFill: 'rgba(240, 138, 60, 0.10)',
-  warningBorder: 'rgba(240, 138, 60, 0.38)',
+  warning: '#F59442',
+  warningText: '#FFB06C',
+  warningFill: 'rgba(245, 148, 66, 0.11)',
+  warningBorder: 'rgba(245, 148, 66, 0.38)',
 
-  danger: '#E5484D',
-  dangerText: '#F26D70',
-  dangerFill: 'rgba(229, 72, 77, 0.11)',
-  dangerBorder: 'rgba(229, 72, 77, 0.42)',
+  danger: '#F05252',
+  dangerText: '#FF7A7A',
+  dangerFill: 'rgba(240, 82, 82, 0.12)',
+  dangerBorder: 'rgba(240, 82, 82, 0.42)',
 
-  info: '#4C8DFF',
-  infoText: '#77A9FF',
-  infoFill: 'rgba(76, 141, 255, 0.10)',
-  infoBorder: 'rgba(76, 141, 255, 0.35)',
+  info: '#5B9BFF',
+  infoText: '#84B5FF',
+  infoFill: 'rgba(91, 155, 255, 0.11)',
+  infoBorder: 'rgba(91, 155, 255, 0.36)',
 
-  charge: '#4C8DFF',
-  chargeText: '#77A9FF',
-  discharge: '#E5588D',
-  dischargeText: '#EF7CA5',
+  charge: '#5B9BFF',
+  chargeText: '#84B5FF',
+  discharge: '#F06B9B',
+  dischargeText: '#F892B7',
 
   glassFill: 'rgba(255, 255, 255, 0.06)',
-  overlay: 'rgba(0, 0, 0, 0.78)',
+  overlay: 'rgba(0, 0, 0, 0.80)',
+  tabBarBg: 'rgba(13, 18, 28, 0.96)',
+  tabBarBorder: 'rgba(255, 255, 255, 0.13)',
+  tabBarActivePill: 'rgba(247, 176, 51, 0.16)',
+
+  auraSolar: '#F7B033',
+  auraGrid: '#2BD48F',
+  auraBattery: '#F59442',
+  auraCritical: '#F05252',
 };
 
 const shadows: ThemeShadows = {
-  card: { elevation: 0 }, // borders carry elevation on true black
+  card: { elevation: 0 },
   raised: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 4 },
@@ -65,9 +75,16 @@ const shadows: ThemeShadows = {
   sheet: {
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: -8 },
-    shadowOpacity: 0.5,
+    shadowOpacity: 0.55,
     shadowRadius: 24,
     elevation: 16,
+  },
+  tabBar: {
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.6,
+    shadowRadius: 20,
+    elevation: 10,
   },
   glow: (color: string) => ({
     shadowColor: color,

@@ -1,10 +1,19 @@
-// StatusDot — the universal state indicator.
-// Modes: 'steady' (a state), 'breathing' (live/active — 2s cadence),
-// 'flashing' (alarm — 4 cycles then settles steady; infinite flashing is
-// unusable). Always paired with a text label per the design rules.
+// StatusDot — universal live state indicator powered by Reanimated UI worklets.
+// Modes: 'steady' (static state), 'breathing' (live cadence), 'flashing' (4 alarm cycles).
 
-import React, { useEffect, useRef } from 'react';
-import { View, Animated, StyleSheet, StyleProp, ViewStyle } from 'react-native';
+import React, { useEffect } from 'react';
+import { StyleProp, ViewStyle } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
+import { useTheme } from '../../theme';
 
 interface StatusDotProps {
   color: string;
@@ -13,45 +22,67 @@ interface StatusDotProps {
   style?: StyleProp<ViewStyle>;
 }
 
+function useThemeSafe() {
+  try {
+    return useTheme();
+  } catch {
+    return null;
+  }
+}
+
 export function StatusDot({ color, mode = 'steady', size = 8, style }: StatusDotProps) {
   const theme = useThemeSafe();
-  const breatheMs = theme?.motion.breatheDuration ?? 2000;
+  const reducedMotion = useReducedMotion();
+  const breatheMs = theme?.motion.breatheDuration ?? 2200;
 
-  const opacity = useRef(new Animated.Value(1)).current;
+  const opacity = useSharedValue(1);
+  const scale = useSharedValue(1);
 
   useEffect(() => {
-    if (mode === 'steady') {
-      opacity.stopAnimation(() => opacity.setValue(1));
+    cancelAnimation(opacity);
+    cancelAnimation(scale);
+
+    if (mode === 'steady' || reducedMotion) {
+      opacity.value = 1;
+      scale.value = 1;
       return;
     }
+
     if (mode === 'breathing') {
-      const loop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(opacity, {
-            toValue: 0.35,
-            duration: breatheMs / 2,
-            useNativeDriver: true,
-          }),
-          Animated.timing(opacity, {
-            toValue: 1,
-            duration: breatheMs / 2,
-            useNativeDriver: true,
-          }),
-        ])
+      opacity.value = withRepeat(
+        withSequence(
+          withTiming(0.35, { duration: breatheMs / 2, easing: Easing.inOut(Easing.ease) }),
+          withTiming(1, { duration: breatheMs / 2, easing: Easing.inOut(Easing.ease) }),
+        ),
+        -1,
+        false,
       );
-      loop.start();
-      return () => loop.stop();
+      scale.value = withRepeat(
+        withSequence(
+          withTiming(0.88, { duration: breatheMs / 2, easing: Easing.inOut(Easing.ease) }),
+          withTiming(1.08, { duration: breatheMs / 2, easing: Easing.inOut(Easing.ease) }),
+        ),
+        -1,
+        false,
+      );
+      return;
     }
-    // flashing: 4 rapid cycles, then steady
-    const seq: Animated.CompositeAnimation[] = [];
-    for (let i = 0; i < 4; i++) {
-      seq.push(Animated.timing(opacity, { toValue: 0.15, duration: 160, useNativeDriver: true }));
-      seq.push(Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }));
-    }
-    const anim = Animated.sequence(seq);
-    anim.start();
-    return () => anim.stop();
-  }, [mode, color, breatheMs, opacity]);
+
+    // flashing: 4 crisp alarm cycles then settles steady
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(0.15, { duration: 150 }),
+        withTiming(1, { duration: 150 }),
+      ),
+      4,
+      false,
+    );
+  }, [mode, color, breatheMs, reducedMotion, opacity, scale]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: scale.value }],
+  }));
 
   return (
     <Animated.View
@@ -61,24 +92,10 @@ export function StatusDot({ color, mode = 'steady', size = 8, style }: StatusDot
           height: size,
           borderRadius: size / 2,
           backgroundColor: color,
-          opacity,
         },
+        animStyle,
         style,
       ]}
     />
   );
 }
-
-// Theme import kept lazy-safe: dot is often used inside theme context, but
-// allow standalone usage without crashing.
-import { useTheme } from '../../theme';
-function useThemeSafe() {
-  try {
-    return useTheme();
-  } catch {
-    return null;
-  }
-}
-
-const _ = StyleSheet; // (reserved for future static styles)
-void _;

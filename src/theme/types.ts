@@ -1,6 +1,8 @@
 // SolarGuard Design System — semantic token contract.
-// Every palette (dark, amoled, and any future light mode) implements this
-// interface, so components never reference a palette directly.
+// Every palette (light, dark, amoled) implements this interface so components
+// never reference raw palette values directly.
+
+export type ThemeMode = 'system' | 'light' | 'dark' | 'amoled';
 
 export interface ThemeColors {
   // Base surfaces (elevation ramp: background < surface1 < surface2 < surface3)
@@ -24,12 +26,14 @@ export interface ThemeColors {
   brand: string;
   brandBright: string;
   brandDim: string;
+  brandFill: string;
+  brandBorder: string;
 
   // Status — one job each
-  success: string; // fill/icon
-  successText: string; // small text on dark
-  successFill: string; // tinted surface fill
-  successBorder: string; // tinted border
+  success: string;
+  successText: string;
+  successFill: string;
+  successBorder: string;
 
   warning: string;
   warningText: string;
@@ -47,33 +51,40 @@ export interface ThemeColors {
   infoBorder: string;
 
   // Energy flow semantics
-  charge: string; // battery charging / import (blue family)
+  charge: string; // battery charging / import (cobalt family)
   chargeText: string;
   discharge: string; // battery discharging (rose family)
   dischargeText: string;
 
-  // Glass & overlays
+  // Glass, overlays & floating navigation chrome
   glassFill: string;
   overlay: string;
+  tabBarBg: string;
+  tabBarBorder: string;
+  tabBarActivePill: string;
+
+  // Ambient live horizon aura hues
+  auraSolar: string;
+  auraGrid: string;
+  auraBattery: string;
+  auraCritical: string;
 }
 
 export interface ThemeMotion {
-  // Durations (ms)
-  durationFast: number; // taps, small feedback
-  durationBase: number; // content transitions
-  durationSlow: number; // banner emphasis
-  // Breathing/alive cadence
-  breatheDuration: number; // live indicators
+  durationFast: number;
+  durationBase: number;
+  durationSlow: number;
+  breatheDuration: number;
   breatheScale: number;
-  // Flow dot speed (px/s) — constant, represents real energy transfer
   flowSpeed: number;
 }
 
 export interface ThemeShadows {
-  card: object; // surface1 resting elevation
-  raised: object; // surface2/3 elevation
-  sheet: object; // modal elevation
-  glow: (color: string) => object; // reserved: energized states only
+  card: object;
+  raised: object;
+  sheet: object;
+  tabBar: object;
+  glow: (color: string) => object;
 }
 
 export interface AppTheme {

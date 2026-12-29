@@ -22,9 +22,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   quietHoursEnd: '07:00',
   quietHoursEnabled: false,
   amoledTheme: false,
+  themeMode: 'system',
   foregroundServiceEnabled: false,
   monitoringMode: 'always',
   homeZone: null,
+  remotePollingEnabled: true,
   tariff: DEFAULT_KSEB_TARIFF,
   tariffImportRate: 7.50,
   tariffExportRate: 5.00,
@@ -51,6 +53,12 @@ export const SettingsStore = {
       merged.activeStationId = typeof parsed.activeStationId === 'string' && parsed.activeStationId.trim()
         ? parsed.activeStationId : null;
       if (!['always', 'geofenced'].includes(merged.monitoringMode)) merged.monitoringMode = 'always';
+      if (parsed.themeMode && ['system', 'light', 'dark', 'amoled'].includes(parsed.themeMode)) {
+        merged.themeMode = parsed.themeMode;
+      } else {
+        merged.themeMode = merged.amoledTheme ? 'amoled' : 'system';
+      }
+      merged.amoledTheme = merged.themeMode === 'amoled';
       if (!['alarm', 'siren', 'digital_beep', 'chime'].includes(merged.alarmSoundName)) merged.alarmSoundName = DEFAULT_SETTINGS.alarmSoundName;
       if (![5, 10, 15, 30].includes(merged.alarmDurationSeconds)) merged.alarmDurationSeconds = DEFAULT_SETTINGS.alarmDurationSeconds;
       if (merged.batteryCapacity <= 0) merged.batteryCapacity = DEFAULT_SETTINGS.batteryCapacity;
